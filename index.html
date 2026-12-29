@@ -11,27 +11,26 @@
     <div class="canvas-frame" id="canvasFrame">
       <canvas id="gameCanvas" width="1280" height="720" aria-label="Chameleon Tachometer Game Canvas"></canvas>
 
-      <!-- Minimal HUD Pills (visible in PLAY state) -->
+      <!-- Top HUD Bar: Level, Timer, Noise (visible in PLAY state) -->
       <header class="hud-bar" id="hudBar" aria-live="polite">
         <div class="hud-group">
           <div class="hud-pill" id="pillLevel">
-            <span class="pill-label">LVL</span>
+            <span class="pill-label">LEVEL</span>
             <span class="pill-value" id="hudLevel">1</span>
           </div>
-          <div class="hud-pill" id="pillScore">
-            <span class="pill-label">SCORE</span>
-            <span class="pill-value" id="hudScore">0</span>
+          <div class="hud-pill" id="pillTimer">
+            <span class="pill-label">TIMER</span>
+            <span class="pill-value" id="hudTime">0.0s</span>
           </div>
         </div>
 
         <div class="hud-group">
-          <div class="hud-pill hud-pill--accent" id="pillRpm">
-            <span class="pill-label">RPM</span>
-            <span class="pill-value" id="hudRpm">0</span>
-          </div>
-          <div class="hud-pill" id="pillTime">
-            <span class="pill-label">TIME</span>
-            <span class="pill-value" id="hudTime">0.0s</span>
+          <div class="hud-pill hud-pill--noise" id="pillNoise">
+            <span class="pill-label">NOISE</span>
+            <span class="noise-meter" aria-hidden="true">
+              <span class="noise-fill" id="noiseFill"></span>
+            </span>
+            <span class="pill-value" id="hudNoise">12%</span>
           </div>
           <button class="hud-pill hud-pill--btn" id="btnRestartHud" type="button" title="Restart (R)">
             <span class="pill-key">R</span>
@@ -39,6 +38,18 @@
           </button>
         </div>
       </header>
+
+      <!-- Bottom Control Badge (visible in PLAY state, well clear of gauge) -->
+      <footer class="control-bar" id="controlBar" aria-label="Cooling controls">
+        <button class="cool-chip" id="btnCool" type="button">
+          <span class="key-badge">1</span>
+          <span class="chip-sep">/</span>
+          <span class="key-badge key-badge--wide">SPACE</span>
+          <span class="chip-sep">/</span>
+          <span class="chip-action">CLICK</span>
+          <span class="chip-delta">-25 RPM</span>
+        </button>
+      </footer>
 
       <!-- MENU Overlay -->
       <section class="overlay overlay--active" id="overlayMenu" data-overlay="MENU">
@@ -57,11 +68,11 @@
           <h2 class="title title--sm">WIN</h2>
           <div class="stat-row">
             <div class="stat-pill">
-              <span class="pill-label">SCORE</span>
-              <span class="pill-value" id="winScore">0</span>
+              <span class="pill-label">LEVEL</span>
+              <span class="pill-value" id="winLevel">1</span>
             </div>
             <div class="stat-pill">
-              <span class="pill-label">TIME</span>
+              <span class="pill-label">TIMER</span>
               <span class="pill-value" id="winTime">0.0s</span>
             </div>
           </div>
@@ -73,15 +84,15 @@
       <!-- LOSE Overlay -->
       <section class="overlay" id="overlayLose" data-overlay="LOSE">
         <div class="overlay-card overlay-card--lose">
-          <p class="eyebrow">OVERHEAT</p>
+          <p class="eyebrow">REDLINE</p>
           <h2 class="title title--sm">LOSE</h2>
           <div class="stat-row">
             <div class="stat-pill">
-              <span class="pill-label">SCORE</span>
-              <span class="pill-value" id="loseScore">0</span>
+              <span class="pill-label">NOISE</span>
+              <span class="pill-value" id="loseNoise">0%</span>
             </div>
             <div class="stat-pill">
-              <span class="pill-label">TIME</span>
+              <span class="pill-label">TIMER</span>
               <span class="pill-value" id="loseTime">0.0s</span>
             </div>
           </div>

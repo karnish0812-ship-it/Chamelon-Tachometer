@@ -9,8 +9,8 @@
   --coral-lose: #ff5d6c;
   --text-main: #eafff5;
   --text-muted: #84bfa4;
-  --pill-bg: rgba(4, 24, 17, 0.72);
-  --pill-border: rgba(41, 242, 154, 0.32);
+  --pill-bg: rgba(4, 24, 17, 0.78);
+  --pill-border: rgba(41, 242, 154, 0.34);
   --shadow-glow: 0 0 28px rgba(41, 242, 154, 0.25);
 }
 
@@ -61,18 +61,19 @@ body {
   display: block;
   width: 100%;
   height: 100%;
+  cursor: pointer;
 }
 
-/* HUD Pills */
+/* Top HUD Bar */
 .hud-bar {
   position: absolute;
-  top: 14px;
-  left: 16px;
-  right: 16px;
+  top: 20px;
+  left: 24px;
+  right: 24px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
   pointer-events: none;
   opacity: 0;
   transform: translateY(-6px);
@@ -88,14 +89,14 @@ body {
 .hud-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
 }
 
 .hud-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 14px;
+  gap: 10px;
+  padding: 9px 16px;
   border-radius: 999px;
   background: var(--pill-bg);
   border: 1px solid var(--pill-border);
@@ -104,9 +105,26 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.hud-pill--accent {
-  border-color: rgba(140, 255, 79, 0.55);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), 0 0 18px rgba(140, 255, 79, 0.2);
+.hud-pill--noise {
+  gap: 10px;
+}
+
+.noise-meter {
+  width: 72px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(132, 191, 164, 0.18);
+  overflow: hidden;
+  display: inline-block;
+}
+
+.noise-fill {
+  display: block;
+  height: 100%;
+  width: 12%;
+  border-radius: 999px;
+  background: var(--emerald-glow);
+  transition: width 0.16s ease, background-color 0.2s ease;
 }
 
 .hud-pill--btn {
@@ -119,7 +137,7 @@ body {
 
 .hud-pill--btn:hover {
   border-color: var(--emerald-glow);
-  background: rgba(11, 51, 36, 0.9);
+  background: rgba(11, 51, 36, 0.92);
   transform: translateY(-1px);
 }
 
@@ -128,14 +146,14 @@ body {
 }
 
 .pill-label {
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.12em;
   color: var(--text-muted);
 }
 
 .pill-value {
-  font-size: 0.95rem;
+  font-size: 0.96rem;
   font-weight: 800;
   color: var(--text-main);
 }
@@ -143,14 +161,104 @@ body {
 .pill-key {
   display: inline-grid;
   place-items: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
   border-radius: 6px;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 800;
   color: var(--bg-void);
   background: var(--emerald-glow);
+}
+
+/* Bottom Control Badge Bar */
+.control-bar {
+  position: absolute;
+  bottom: 24px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 5;
+}
+
+.control-bar.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.cool-chip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  border-radius: 999px;
+  background: rgba(4, 24, 17, 0.82);
+  border: 1px solid rgba(41, 242, 154, 0.42);
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 18px rgba(41, 242, 154, 0.14);
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cool-chip:hover {
+  transform: translateY(-2px);
+  border-color: var(--emerald-glow);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 22px rgba(41, 242, 154, 0.28);
+}
+
+.cool-chip:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.key-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 900;
+  color: #03150e;
+  background: linear-gradient(135deg, var(--emerald-glow), var(--lime-vine));
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+
+.key-badge--wide {
+  padding: 0 12px;
+  font-size: 0.74rem;
+  letter-spacing: 0.08em;
+}
+
+.chip-sep {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.chip-action {
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--emerald-soft);
+}
+
+.chip-delta {
+  margin-left: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--bg-void);
+  background: var(--emerald-soft);
 }
 
 /* Overlays */
