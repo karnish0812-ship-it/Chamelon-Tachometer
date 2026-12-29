@@ -2,7 +2,7 @@
   "use strict";
 
   const CFG = window.GAME_CONFIG;
-  const { WIDTH, HEIGHT, MAX_DT, MODES, COLORS, TACHOMETER } = CFG;
+  const { WIDTH, HEIGHT, MAX_DT, MODES, COLORS, TACHOMETER, NOISE, SENTRY } = CFG;
 
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
@@ -13,9 +13,15 @@
   const hudTime = document.getElementById("hudTime");
   const hudNoise = document.getElementById("hudNoise");
   const noiseFill = document.getElementById("noiseFill");
+  const alertFlash = document.getElementById("alertFlash");
+
+  const btnMute = document.getElementById("btnMute");
+  const iconSoundOn = document.getElementById("iconSoundOn");
+  const iconSoundOff = document.getElementById("iconSoundOff");
 
   const winLevel = document.getElementById("winLevel");
   const winTime = document.getElementById("winTime");
+  const loseReason = document.getElementById("loseReason");
   const loseNoise = document.getElementById("loseNoise");
   const loseTime = document.getElementById("loseTime");
 
@@ -34,9 +40,19 @@
     elapsed: 0,
     rpm: TACHOMETER.idleRpm,
     displayRpm: TACHOMETER.idleRpm,
-    noise: 14,
+    noise: 0,
+    noiseIdleTimer: 0,
+    alertTriggered: false,
+    muted: false,
     flywheelAngle: 0,
     coolPulses: [],
+    sentry: {
+      x: WIDTH * 0.5,
+      y: SENTRY.y,
+      dir: 1,
+      phase: 0,
+      calm: true,
+    },
     levels: CFG.LEVELS.map((lvl) => ({ ...lvl, hazards: [...lvl.hazards] })),
     hazards: [],
     player: {
@@ -52,8 +68,53 @@
     setMode,
     restart: startGame,
     coolFlywheel,
+    toggleMute,
   };
   window.gameState = gameState;
+
+  // Lightweight Web Audio helper (respects mute toggle)
+  let audioCtx = null;
+  function playTone(freq, duration, type = "sine", volume = 0.08) {
+    if (gameState.muted) return;
+    try {
+      if (!audioCtx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        audioCtx = new AudioCtx();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    } catch {
+      // Ignore audio errors on restricted environments
+    }
+  }
+
+  function triggerAlertFlash() {
+    alertFlash.classList.remove("is-flashing");
+    // Force reflow so the animation replays cleanly
+    void alertFlash.offsetWidth;
+    alertFlash.classList.add("is-flashing");
+    playTone(540, 0.22, "sawtooth", 0.09);
+    setTimeout(() => playTone(420, 0.3, "sawtooth", 0.09), 180);
+  }
+
+  function toggleMute() {
+    gameState.muted = !gameState.muted;
+    btnMute.setAttribute("aria-pressed", String(gameState.muted));
+    iconSoundOn.hidden = gameState.muted;
+    iconSoundOff.hidden = !gameState.muted;
+  }
 
   // Layered background tree trunks for jungle depth
   const farTrunks = [
@@ -102,17 +163,17 @@
   }
 
   function syncHud() {
-    const noisePct = Math.round(gameState.noise);
+    const noiseVal = Math.round(gameState.noise);
     hudLevel.textContent = String(gameState.level);
     hudTime.textContent = `${gameState.time.toFixed(1)}s`;
-    hudNoise.textContent = `${noisePct}%`;
-    noiseFill.style.width = `${Math.max(4, Math.min(100, noisePct))}%`;
+    hudNoise.textContent = String(noiseVal);
+    noiseFill.style.width = `${Math.max(0, Math.min(100, noiseVal))}%`;
     noiseFill.style.backgroundColor =
-      noisePct >= 80 ? COLORS.zoneRed : noisePct >= 55 ? COLORS.zoneAmber : COLORS.zoneGreen;
+      noiseVal >= 80 ? COLORS.zoneRed : noiseVal >= 50 ? COLORS.zoneAmber : COLORS.zoneGreen;
 
     winLevel.textContent = String(gameState.level);
     winTime.textContent = `${gameState.time.toFixed(1)}s`;
-    loseNoise.textContent = `${noisePct}%`;
+    loseNoise.textContent = String(noiseVal);
     loseTime.textContent = `${gameState.time.toFixed(1)}s`;
   }
 
@@ -129,20 +190,46 @@
     gameState.time = 0;
     gameState.rpm = TACHOMETER.idleRpm;
     gameState.displayRpm = TACHOMETER.idleRpm;
-    gameState.noise = 14;
+    gameState.noise = 0;
+    gameState.noiseIdleTimer = 0;
+    gameState.alertTriggered = false;
     gameState.coolPulses = [];
     gameState.hazards = [];
+    gameState.sentry.phase = 0;
+    gameState.sentry.calm = true;
+    gameState.sentry.x = WIDTH * 0.5;
+    alertFlash.classList.remove("is-flashing");
     setMode(MODES.PLAY);
+  }
+
+  function triggerNoiseLose() {
+    if (gameState.alertTriggered) return;
+    gameState.alertTriggered = true;
+    gameState.noise = NOISE.max;
+    loseReason.textContent = "ALERT";
+    triggerAlertFlash();
+    setMode(MODES.LOSE);
   }
 
   function coolFlywheel() {
     if (gameState.mode !== MODES.PLAY) return;
+
+    // Pigment shift cools the flywheel and emits a soft ring pulse
     gameState.rpm = Math.max(TACHOMETER.minRpm, gameState.rpm - TACHOMETER.coolAmount);
     gameState.coolPulses.push({
       radius: 158,
       maxRadius: 268,
       alpha: 0.72,
     });
+    playTone(320, 0.11, "triangle", 0.06);
+
+    // Noise rises +10 on each pigment shift and resets idle timer
+    gameState.noise = Math.min(NOISE.max, gameState.noise + NOISE.shiftRise);
+    gameState.noiseIdleTimer = 0;
+
+    if (gameState.noise >= NOISE.max) {
+      triggerNoiseLose();
+    }
   }
 
   function update(dt) {
@@ -158,17 +245,28 @@
       }
     }
 
+    // Patrol sentry along the central stone walkway (calm in Level 1)
+    gameState.sentry.calm = gameState.level === 1;
+    const sentrySpeed = gameState.sentry.calm ? SENTRY.calmSpeed : SENTRY.alertSpeed;
+    const prevX = gameState.sentry.x;
+    gameState.sentry.phase += dt * sentrySpeed;
+    gameState.sentry.x = WIDTH * 0.5 + Math.sin(gameState.sentry.phase) * SENTRY.patrolHalfWidth;
+    gameState.sentry.dir = gameState.sentry.x >= prevX ? 1 : -1;
+
     if (gameState.mode === MODES.PLAY) {
       gameState.time += dt;
       // Gentle climb so player can test cooling immediately
       gameState.rpm = Math.min(TACHOMETER.maxRpm, gameState.rpm + TACHOMETER.riseRate * dt);
-      const targetNoise = Math.max(8, Math.min(100, gameState.rpm * 0.92 + 6));
-      gameState.noise += (targetNoise - gameState.noise) * Math.min(1, dt * 4);
-    } else {
-      // Calm animated showcase needle in MENU / WIN / LOSE
+
+      // Noise drains -6/s after 1.2s idle
+      gameState.noiseIdleTimer += dt;
+      if (gameState.noiseIdleTimer >= NOISE.idleDelay && gameState.noise > NOISE.min) {
+        gameState.noise = Math.max(NOISE.min, gameState.noise - NOISE.drainRate * dt);
+      }
+    } else if (gameState.mode === MODES.MENU) {
+      // Calm animated showcase needle in MENU
       const showcaseRpm = 42 + Math.sin(gameState.elapsed * 0.9) * 28;
       gameState.rpm = Math.max(TACHOMETER.minRpm, Math.min(TACHOMETER.maxRpm, showcaseRpm));
-      gameState.noise = Math.round(gameState.rpm * 0.75 + 10);
     }
 
     // Smooth damped needle interpolation
@@ -192,7 +290,6 @@
   }
 
   function drawLayeredJungle() {
-    // Sky / deep canopy gradient
     const grad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
     grad.addColorStop(0, COLORS.bgTop);
     grad.addColorStop(0.55, COLORS.bgMid);
@@ -200,7 +297,6 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-    // Subtle sunlit mist shaft behind the central gauge
     const mist = ctx.createRadialGradient(WIDTH * 0.5, HEIGHT * 0.42, 30, WIDTH * 0.5, HEIGHT * 0.46, 520);
     mist.addColorStop(0, "rgba(41, 242, 154, 0.17)");
     mist.addColorStop(0.45, "rgba(16, 86, 58, 0.1)");
@@ -208,7 +304,6 @@
     ctx.fillStyle = mist;
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-    // Layer 1: Far misty silhouettes & trunks
     ctx.fillStyle = COLORS.canopyFar;
     for (const tr of farTrunks) {
       ctx.beginPath();
@@ -220,7 +315,6 @@
       ctx.fill();
     }
 
-    // Layer 2: Distant foliage horizon
     ctx.fillStyle = COLORS.canopyFar;
     ctx.beginPath();
     ctx.moveTo(0, HEIGHT);
@@ -231,7 +325,6 @@
     ctx.closePath();
     ctx.fill();
 
-    // Layer 3: Mid-ground foliage banks flanking the walkway
     ctx.fillStyle = COLORS.canopyMid;
     ctx.beginPath();
     ctx.moveTo(0, HEIGHT);
@@ -256,7 +349,6 @@
 
     ctx.save();
 
-    // Grounded soft shadow beneath walkway edges
     ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
     ctx.beginPath();
     ctx.moveTo(cx - topHalf - 12, topY);
@@ -266,7 +358,6 @@
     ctx.closePath();
     ctx.fill();
 
-    // Main stone perspective slab
     const stoneGrad = ctx.createLinearGradient(0, topY, 0, HEIGHT);
     stoneGrad.addColorStop(0, COLORS.stoneTop);
     stoneGrad.addColorStop(1, COLORS.stoneBase);
@@ -279,7 +370,6 @@
     ctx.closePath();
     ctx.fill();
 
-    // Subtle glowing stone border edges
     ctx.strokeStyle = COLORS.stoneHighlight;
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -289,7 +379,6 @@
     ctx.lineTo(cx + botHalf, HEIGHT);
     ctx.stroke();
 
-    // Horizontal stone slab seams (perspective-spaced)
     ctx.strokeStyle = COLORS.stoneSeam;
     ctx.lineWidth = 2;
     const rows = 5;
@@ -302,13 +391,74 @@
       ctx.lineTo(cx + half, y);
       ctx.stroke();
 
-      // Alternating center joint
       const offset = i % 2 === 0 ? 0 : half * 0.28;
       ctx.beginPath();
       ctx.moveTo(cx - offset, y);
       ctx.lineTo(cx - offset * 1.12, y + (HEIGHT - topY) * 0.14);
       ctx.stroke();
     }
+
+    ctx.restore();
+  }
+
+  function drawPatrollingSentry() {
+    const sx = gameState.sentry.x;
+    const sy = gameState.sentry.y;
+    const dir = gameState.sentry.dir;
+    const highNoise = gameState.noise >= 75;
+    const coneColor = highNoise
+      ? "rgba(255, 93, 108, 0.28)"
+      : gameState.sentry.calm
+      ? "rgba(41, 242, 154, 0.18)"
+      : "rgba(255, 190, 59, 0.22)";
+    const eyeColor = highNoise
+      ? COLORS.zoneRed
+      : gameState.sentry.calm
+      ? COLORS.zoneGreen
+      : COLORS.zoneAmber;
+
+    ctx.save();
+
+    // Soft vision cone sweeping in patrol direction
+    const baseAngle = dir > 0 ? 0 : Math.PI;
+    const coneGrad = ctx.createRadialGradient(sx, sy - 22, 6, sx, sy - 22, SENTRY.coneLength);
+    coneGrad.addColorStop(0, coneColor);
+    coneGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = coneGrad;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 22);
+    ctx.arc(
+      sx,
+      sy - 22,
+      SENTRY.coneLength,
+      baseAngle - SENTRY.coneHalfAngle,
+      baseAngle + SENTRY.coneHalfAngle
+    );
+    ctx.closePath();
+    ctx.fill();
+
+    // Ground contact shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 12, 22, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sentry body (compact silhouette)
+    ctx.fillStyle = "#102820";
+    ctx.strokeStyle = eyeColor;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(sx - 15, sy - 34, 30, 38, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing sensor eye facing patrol direction
+    ctx.fillStyle = eyeColor;
+    ctx.shadowColor = eyeColor;
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.arc(sx + dir * 7, sy - 21, 5, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.restore();
   }
@@ -387,7 +537,7 @@
 
   function drawFlywheelGauge() {
     const cx = WIDTH * 0.5;
-    const cy = HEIGHT * 0.47; // Generous clearance from top HUD and bottom control badge
+    const cy = HEIGHT * 0.45;
     const radius = 148;
     const startAngle = Math.PI * 0.75;
     const sweep = Math.PI * 1.5;
@@ -405,7 +555,6 @@
 
     ctx.save();
 
-    // Soft ring pulses emitted on cool (-25 RPM)
     for (const p of gameState.coolPulses) {
       ctx.strokeStyle = `rgba(111, 247, 190, ${Math.max(0, p.alpha)})`;
       ctx.lineWidth = 4;
@@ -416,7 +565,6 @@
       ctx.stroke();
     }
 
-    // Outer rotating flywheel rim with subtle spokes/teeth
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(gameState.flywheelAngle);
@@ -438,7 +586,6 @@
     }
     ctx.restore();
 
-    // Gauge housing backdrop
     ctx.shadowBlur = 0;
     ctx.fillStyle = "rgba(3, 18, 12, 0.84)";
     ctx.strokeStyle = "rgba(41, 242, 154, 0.32)";
@@ -448,7 +595,6 @@
     ctx.fill();
     ctx.stroke();
 
-    // Background track
     ctx.lineWidth = 18;
     ctx.lineCap = "round";
     ctx.strokeStyle = COLORS.dialTrack;
@@ -456,10 +602,8 @@
     ctx.arc(cx, cy, radius, startAngle, endAngle);
     ctx.stroke();
 
-    // Green / Amber / Red zone arcs
     ctx.lineCap = "butt";
     ctx.lineWidth = 18;
-
     ctx.strokeStyle = "rgba(41, 242, 154, 0.52)";
     ctx.beginPath();
     ctx.arc(cx, cy, radius, startAngle, greenEndAngle);
@@ -475,7 +619,6 @@
     ctx.arc(cx, cy, radius, amberEndAngle, endAngle);
     ctx.stroke();
 
-    // Subtle crisp ticks at 0, 20, 40, 60, 80, 100
     for (let rpm = 0; rpm <= 100; rpm += 20) {
       const a = rpmToAngle(rpm);
       ctx.strokeStyle = "rgba(234, 255, 245, 0.65)";
@@ -496,7 +639,6 @@
       );
     }
 
-    // Active glow arc up to current needle
     ctx.lineCap = "round";
     ctx.lineWidth = 6;
     ctx.shadowColor = zoneColor;
@@ -506,7 +648,6 @@
     ctx.arc(cx, cy, radius, startAngle, needleAngle);
     ctx.stroke();
 
-    // Smooth needle
     ctx.shadowColor = zoneColor;
     ctx.shadowBlur = 14;
     ctx.strokeStyle = COLORS.textMain;
@@ -516,7 +657,6 @@
     ctx.lineTo(cx + Math.cos(needleAngle) * (radius - 26), cy + Math.sin(needleAngle) * (radius - 26));
     ctx.stroke();
 
-    // Center hub
     ctx.fillStyle = zoneColor;
     ctx.beginPath();
     ctx.arc(cx, cy, 12, 0, Math.PI * 2);
@@ -526,7 +666,6 @@
     ctx.arc(cx, cy, 5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Digital readout cleanly placed below the hub
     ctx.shadowBlur = 0;
     ctx.textAlign = "center";
     ctx.fillStyle = COLORS.textMain;
@@ -543,6 +682,7 @@
   function render() {
     drawLayeredJungle();
     drawStoneWalkway();
+    drawPatrollingSentry();
     drawGlowingVines();
     drawFlywheelGauge();
     drawSpores();
@@ -554,6 +694,7 @@
   document.getElementById("btnLoseRestart").addEventListener("click", startGame);
   document.getElementById("btnRestartHud").addEventListener("click", startGame);
   document.getElementById("btnCool").addEventListener("click", coolFlywheel);
+  btnMute.addEventListener("click", toggleMute);
   canvas.addEventListener("click", coolFlywheel);
 
   window.addEventListener("keydown", (e) => {
@@ -573,7 +714,6 @@
     gameState.input.keys[e.code] = false;
   });
 
-  // Main fixed-clamped loop (dt <= 0.05s)
   let lastTime = performance.now();
   function loop(now) {
     const rawDt = (now - lastTime) / 1000;

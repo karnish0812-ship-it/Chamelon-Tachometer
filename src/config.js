@@ -43,12 +43,29 @@
       greenEnd: 60,
       amberEnd: 82,
       coolAmount: 25,
-      riseRate: 11.5, // RPM/sec natural climb during PLAY
-      needleSmooth: 7.5, // Smooth easing rate
+      riseRate: 11.5,
+      needleSmooth: 7.5,
+    }),
+
+    NOISE: Object.freeze({
+      min: 0,
+      max: 100,
+      shiftRise: 10, // +10 on each pigment shift
+      drainRate: 6, // -6/s after idle delay
+      idleDelay: 1.2, // seconds idle before draining
+    }),
+
+    SENTRY: Object.freeze({
+      y: 590,
+      patrolHalfWidth: 165,
+      calmSpeed: 0.55, // Calm patrol in Level 1
+      alertSpeed: 1.15, // Faster patrol in higher levels
+      coneLength: 140,
+      coneHalfAngle: 0.34,
     }),
 
     LEVELS: Object.freeze([
-      { id: 1, name: "Canopy Start", targetScore: 100, hazards: [] },
+      { id: 1, name: "Canopy Start", targetScore: 100, sentryCalm: true, hazards: [] },
     ]),
   });
 })();

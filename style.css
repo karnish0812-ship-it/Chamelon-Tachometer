@@ -64,6 +64,26 @@ body {
   cursor: pointer;
 }
 
+/* Alert Flash */
+.alert-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at center, rgba(255, 93, 108, 0.16), rgba(255, 45, 70, 0.62));
+  opacity: 0;
+  z-index: 8;
+}
+
+.alert-flash.is-flashing {
+  animation: alertPulse 0.48s ease-out 2;
+}
+
+@keyframes alertPulse {
+  0% { opacity: 0; }
+  30% { opacity: 0.92; }
+  100% { opacity: 0; }
+}
+
 /* Top HUD Bar */
 .hud-bar {
   position: absolute;
@@ -110,8 +130,8 @@ body {
 }
 
 .noise-meter {
-  width: 72px;
-  height: 8px;
+  width: 96px;
+  height: 9px;
   border-radius: 999px;
   background: rgba(132, 191, 164, 0.18);
   overflow: hidden;
@@ -121,10 +141,33 @@ body {
 .noise-fill {
   display: block;
   height: 100%;
-  width: 12%;
+  width: 0%;
   border-radius: 999px;
   background: var(--emerald-glow);
-  transition: width 0.16s ease, background-color 0.2s ease;
+  transition: width 0.12s linear, background-color 0.18s ease;
+}
+
+.hud-pill--icon {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 9px 12px;
+  color: var(--emerald-soft);
+  transition: border-color 0.15s ease, transform 0.12s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.hud-pill--icon:hover {
+  border-color: var(--emerald-glow);
+  background: rgba(11, 51, 36, 0.92);
+  transform: translateY(-1px);
+}
+
+.hud-pill--icon[aria-pressed="true"] {
+  color: var(--text-muted);
+  border-color: rgba(132, 191, 164, 0.25);
+}
+
+.icon-svg {
+  display: block;
 }
 
 .hud-pill--btn {
@@ -156,6 +199,8 @@ body {
   font-size: 0.96rem;
   font-weight: 800;
   color: var(--text-main);
+  min-width: 24px;
+  text-align: right;
 }
 
 .pill-key {
