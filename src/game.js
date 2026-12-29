@@ -55,6 +55,7 @@
     alertTriggered: false,
     muted: false,
     flywheelAngle: 0,
+    gauges: [],
     coolPulses: [],
     confetti: [],
     shakeTimer: 0,
@@ -258,6 +259,26 @@
     gameState.redFlashAlpha = 0;
   }
 
+  function buildGaugesForLevel(count) {
+    const idle = TACHOMETER.idleRpm;
+    if (count === 3) {
+      return [
+        { x: 365, y: 222, r: 86, rpm: idle, displayRpm: idle, angle: 0, tint: "#29f29a", label: "1", lane: "UPPER" },
+        { x: 915, y: 222, r: 86, rpm: idle + 4, displayRpm: idle + 4, angle: 0, tint: "#38f2d8", label: "2", lane: "UPPER" },
+        { x: 640, y: 326, r: 86, rpm: idle + 8, displayRpm: idle + 8, angle: 0, tint: "#9bff59", label: "3", lane: "LOWER" },
+      ];
+    }
+    if (count === 2) {
+      return [
+        { x: WIDTH * 0.34, y: HEIGHT * 0.44, r: 108, rpm: idle, displayRpm: idle, angle: 0, tint: "#29f29a", label: "1", lane: "LEFT" },
+        { x: WIDTH * 0.66, y: HEIGHT * 0.44, r: 108, rpm: idle + 4, displayRpm: idle + 4, angle: 0, tint: "#38f2d8", label: "2", lane: "RIGHT" },
+      ];
+    }
+    return [
+      { x: WIDTH * 0.5, y: HEIGHT * 0.43, r: 138, rpm: idle, displayRpm: idle, angle: 0, tint: "#29f29a", label: "1", lane: "CENTER" },
+    ];
+  }
+
   function startLevel(levelId) {
     gameState.level = levelId;
     const lvl = getCurrentLevel();
@@ -268,6 +289,7 @@
     hintStrip.textContent = lvl.hintText || "Click / 1-4 Cool · Watch Glow · Keep Noise Low";
     gameState.rpm = TACHOMETER.idleRpm;
     gameState.displayRpm = TACHOMETER.idleRpm;
+    gameState.gauges = buildGaugesForLevel(lvl.flywheels || 1);
     gameState.noise = 0;
     gameState.noiseCap = lvl.noiseCap || NOISE.max;
     gameState.noiseIdleTimer = 0;
@@ -300,7 +322,7 @@
     setMode(MODES.LOSE);
   }
 
-  function coolFlywheel() {
+  function coolFlywheel(targetIndex = -1) {
     if (gameState.mode !== MODES.PLAY) return;
 
     // Noise Block interrupt pauses cooling for 1.5s while sentinel is listening
@@ -309,6 +331,18 @@
       return;
     }
 
+    const gauges = gameState.gauges;
+    let idx = targetIndex;
+    if (idx < 0 || idx >= gauges.length) {
+      // Pick the hottest gauge when using Space or clicking outside a specific gauge
+      idx = 0;
+      for (let i = 1; i < gauges.length; i++) {
+        if (gauges[i].rpm > gauges[idx].rpm) idx = i;
+      }
+    }
+    const targetGauge = gauges[idx];
+    if (!targetGauge) return;
+
     const lvl = getCurrentLevel();
     // Check if any predator eye is actively scanning during the shift
     const caughtScanning =
@@ -316,20 +350,34 @@
 
     if (caughtScanning) {
       // +20 RPM spike & brief red screen-shake
-      gameState.rpm = Math.min(TACHOMETER.maxRpm, gameState.rpm + PREDATORS.spikeRpm);
+      targetGauge.rpm = Math.min(TACHOMETER.maxRpm, targetGauge.rpm + PREDATORS.spikeRpm);
       gameState.shakeTimer = PREDATORS.shakeDuration;
       gameState.redFlashAlpha = 0.42;
       playTone(170, 0.22, "sawtooth", 0.1);
     } else {
-      // Pigment shift cools the flywheel and emits a soft ring pulse
-      gameState.rpm = Math.max(TACHOMETER.minRpm, gameState.rpm - TACHOMETER.coolAmount);
+      // Pigment shift cools target gauge and emits a soft ring pulse
+      targetGauge.rpm = Math.max(TACHOMETER.minRpm, targetGauge.rpm - TACHOMETER.coolAmount);
+      // Coupled gauges share a mild +5 RPM pull on shift
+      if (gauges.length > 1) {
+        if (idx - 1 >= 0) {
+          gauges[idx - 1].rpm = Math.min(TACHOMETER.maxRpm, gauges[idx - 1].rpm + 5);
+        }
+        if (idx + 1 < gauges.length) {
+          gauges[idx + 1].rpm = Math.min(TACHOMETER.maxRpm, gauges[idx + 1].rpm + 5);
+        }
+      }
       gameState.coolPulses.push({
-        radius: 158,
-        maxRadius: 268,
+        x: targetGauge.x,
+        y: targetGauge.y,
+        radius: targetGauge.r + 10,
+        maxRadius: targetGauge.r + 88,
+        color: targetGauge.tint,
         alpha: 0.72,
       });
-      playTone(320, 0.11, "triangle", 0.06);
+      playTone(320 + idx * 45, 0.11, "triangle", 0.06);
     }
+
+    gameState.rpm = Math.max(...gauges.map((g) => g.rpm));
 
     // Noise rises +10 on each pigment shift and resets idle timer
     const cap = gameState.noiseCap || NOISE.max;
@@ -393,7 +441,13 @@
 
       // Gentle RPM drift configured per level
       const drift = lvl.rpmDrift ?? TACHOMETER.riseRate;
-      gameState.rpm = Math.min(TACHOMETER.maxRpm, gameState.rpm + drift * dt);
+      for (let i = 0; i < gameState.gauges.length; i++) {
+        const g = gameState.gauges[i];
+        g.rpm = Math.min(TACHOMETER.maxRpm, g.rpm + (drift + i * 0.6) * dt);
+      }
+      if (gameState.gauges.length > 0) {
+        gameState.rpm = Math.max(...gameState.gauges.map((g) => g.rpm));
+      }
 
       // Noise drains -6/s after 1.2s idle
       gameState.noiseIdleTimer += dt;
@@ -449,9 +503,18 @@
       gameState.redFlashAlpha = Math.max(0, gameState.redFlashAlpha - dt * 1.45);
     }
 
-    // Smooth damped needle interpolation
+    // Smooth damped needle interpolation for all active gauges
     const ease = 1 - Math.exp(-TACHOMETER.needleSmooth * dt);
     gameState.displayRpm += (gameState.rpm - gameState.displayRpm) * ease;
+    for (let i = 0; i < gameState.gauges.length; i++) {
+      const g = gameState.gauges[i];
+      if (gameState.mode === MODES.MENU) {
+        g.rpm = gameState.rpm;
+      }
+      g.displayRpm += (g.rpm - g.displayRpm) * ease;
+      const dir = i % 2 === 0 ? 1 : -1;
+      g.angle += dir * (0.35 + (g.displayRpm / 100) * 5.2) * dt;
+    }
 
     // Spin flywheel proportional to live RPM
     gameState.flywheelAngle += (0.35 + (gameState.displayRpm / 100) * 5.2) * dt;
@@ -523,7 +586,7 @@
 
   function drawStoneWalkway() {
     const cx = WIDTH * 0.5;
-    const topY = HEIGHT * 0.58;
+    const topY = HEIGHT * 0.62;
     const topHalf = 112;
     const botHalf = 310;
 
@@ -715,7 +778,8 @@
     ctx.restore();
   }
 
-  function drawSingleFlywheel(cx, cy, radius, rpmValue, angle) {
+  function drawSingleFlywheel(g) {
+    const { x: cx, y: cy, r: radius, displayRpm: rpmValue, angle, tint, label } = g;
     const startAngle = Math.PI * 0.75;
     const sweep = Math.PI * 1.5;
     const endAngle = startAngle + sweep;
@@ -729,40 +793,41 @@
     const amberEndAngle = rpmToAngle(TACHOMETER.amberEnd);
     const needleAngle = rpmToAngle(rpmValue);
     const zoneColor = gameState.coolingPaused ? COLORS.zoneAmber : getZoneColor(rpmValue);
+    const compact = radius < 115;
 
     ctx.save();
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(angle);
-    ctx.strokeStyle = "rgba(41, 242, 154, 0.16)";
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = `${tint}29`;
+    ctx.lineWidth = compact ? 4.5 : 6;
     ctx.beginPath();
-    ctx.arc(0, 0, radius + 30, 0, Math.PI * 2);
+    ctx.arc(0, 0, radius + 22, 0, Math.PI * 2);
     ctx.stroke();
 
     const notches = 12;
     for (let i = 0; i < notches; i++) {
       const a = (i / notches) * Math.PI * 2;
-      ctx.strokeStyle = i % 3 === 0 ? "rgba(111, 247, 190, 0.34)" : "rgba(41, 242, 154, 0.18)";
-      ctx.lineWidth = i % 3 === 0 ? 5 : 3;
+      ctx.strokeStyle = i % 3 === 0 ? `${tint}66` : `${tint}2e`;
+      ctx.lineWidth = i % 3 === 0 ? 4 : 2.5;
       ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * (radius + 22), Math.sin(a) * (radius + 22));
-      ctx.lineTo(Math.cos(a) * (radius + 38), Math.sin(a) * (radius + 38));
+      ctx.moveTo(Math.cos(a) * (radius + 16), Math.sin(a) * (radius + 16));
+      ctx.lineTo(Math.cos(a) * (radius + 28), Math.sin(a) * (radius + 28));
       ctx.stroke();
     }
     ctx.restore();
 
     ctx.shadowBlur = 0;
-    ctx.fillStyle = "rgba(3, 18, 12, 0.84)";
-    ctx.strokeStyle = gameState.coolingPaused ? "rgba(255, 190, 59, 0.65)" : "rgba(41, 242, 154, 0.32)";
+    ctx.fillStyle = "rgba(3, 18, 12, 0.86)";
+    ctx.strokeStyle = gameState.coolingPaused ? "rgba(255, 190, 59, 0.7)" : `${tint}77`;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(cx, cy, radius + 20, 0, Math.PI * 2);
+    ctx.arc(cx, cy, radius + 16, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.lineWidth = radius < 130 ? 14 : 18;
+    ctx.lineWidth = compact ? 12 : 16;
     ctx.lineCap = "round";
     ctx.strokeStyle = COLORS.dialTrack;
     ctx.beginPath();
@@ -785,106 +850,116 @@
     ctx.arc(cx, cy, radius, amberEndAngle, endAngle);
     ctx.stroke();
 
-    const tickStep = radius < 130 ? 25 : 20;
+    const tickStep = compact ? 25 : 20;
     for (let rpm = 0; rpm <= 100; rpm += tickStep) {
       const a = rpmToAngle(rpm);
       ctx.strokeStyle = "rgba(234, 255, 245, 0.65)";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * (radius - 14), cy + Math.sin(a) * (radius - 14));
-      ctx.lineTo(cx + Math.cos(a) * (radius + 9), cy + Math.sin(a) * (radius + 9));
+      ctx.moveTo(cx + Math.cos(a) * (radius - 12), cy + Math.sin(a) * (radius - 12));
+      ctx.lineTo(cx + Math.cos(a) * (radius + 8), cy + Math.sin(a) * (radius + 8));
       ctx.stroke();
 
       ctx.fillStyle = "rgba(234, 255, 245, 0.78)";
-      ctx.font = `700 ${radius < 130 ? 11 : 13}px 'Segoe UI', system-ui, sans-serif`;
+      ctx.font = `700 ${compact ? 10 : 12}px 'Segoe UI', system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(
         String(rpm),
-        cx + Math.cos(a) * (radius - 30),
-        cy + Math.sin(a) * (radius - 30)
+        cx + Math.cos(a) * (radius - 25),
+        cy + Math.sin(a) * (radius - 25)
       );
     }
 
     ctx.lineCap = "round";
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 5.5;
     ctx.shadowColor = zoneColor;
-    ctx.shadowBlur = 16;
+    ctx.shadowBlur = 14;
     ctx.strokeStyle = zoneColor;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, startAngle, needleAngle);
     ctx.stroke();
 
     ctx.shadowColor = zoneColor;
-    ctx.shadowBlur = 14;
+    ctx.shadowBlur = 12;
     ctx.strokeStyle = COLORS.textMain;
-    ctx.lineWidth = radius < 130 ? 4 : 5;
+    ctx.lineWidth = compact ? 3.5 : 4.5;
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(needleAngle) * 16, cy - Math.sin(needleAngle) * 16);
-    ctx.lineTo(cx + Math.cos(needleAngle) * (radius - 24), cy + Math.sin(needleAngle) * (radius - 24));
+    ctx.moveTo(cx - Math.cos(needleAngle) * 14, cy - Math.sin(needleAngle) * 14);
+    ctx.lineTo(cx + Math.cos(needleAngle) * (radius - 20), cy + Math.sin(needleAngle) * (radius - 20));
     ctx.stroke();
 
     ctx.fillStyle = zoneColor;
     ctx.beginPath();
-    ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "#03150e";
     ctx.beginPath();
     ctx.arc(cx, cy, 4, 0, Math.PI * 2);
     ctx.fill();
 
+    // Direct lane key badge (1, 2, 3) for instant muscle memory
+    const badgeY = cy - radius * 0.44;
     ctx.shadowBlur = 0;
+    ctx.fillStyle = tint;
+    ctx.beginPath();
+    ctx.roundRect(cx - 14, badgeY - 12, 28, 24, 7);
+    ctx.fill();
+    ctx.fillStyle = "#03150e";
+    ctx.font = "900 13px 'Segoe UI', system-ui, sans-serif";
     ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, cx, badgeY);
+
     ctx.fillStyle = COLORS.textMain;
-    ctx.font = `800 ${radius < 130 ? 32 : 44}px 'Segoe UI', system-ui, sans-serif`;
-    ctx.fillText(`${Math.round(rpmValue)}`, cx, cy + (radius < 130 ? 54 : 72));
+    ctx.font = `800 ${compact ? 26 : 40}px 'Segoe UI', system-ui, sans-serif`;
+    ctx.fillText(`${Math.round(rpmValue)}`, cx, cy + (compact ? 42 : 66));
 
     ctx.fillStyle = zoneColor;
-    ctx.font = "800 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText(gameState.coolingPaused ? "PAUSED" : "RPM", cx, cy + (radius < 130 ? 74 : 100));
+    ctx.font = "800 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(gameState.coolingPaused ? "PAUSED" : "RPM", cx, cy + (compact ? 60 : 90));
 
     ctx.restore();
   }
 
   function drawFlywheelGauge() {
-    const lvl = getCurrentLevel();
-    const cy = HEIGHT * 0.44;
+    const gauges = gameState.gauges;
 
+    // Draw vine coupling beams between adjacent flywheels
+    if (gauges.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = gameState.coolingPaused
+        ? "rgba(255, 190, 59, 0.52)"
+        : "rgba(41, 242, 154, 0.4)";
+      ctx.lineWidth = 6;
+      ctx.shadowColor = gameState.coolingPaused ? COLORS.zoneAmber : COLORS.zoneGreen;
+      ctx.shadowBlur = 12;
+      for (let i = 0; i < gauges.length - 1; i++) {
+        const a = gauges[i];
+        const b = gauges[i + 1];
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Soft ring pulses emitted per cooled gauge
     ctx.save();
     for (const p of gameState.coolPulses) {
       ctx.strokeStyle = `rgba(111, 247, 190, ${Math.max(0, p.alpha)})`;
       ctx.lineWidth = 4;
-      ctx.shadowColor = COLORS.zoneGreen;
+      ctx.shadowColor = p.color || COLORS.zoneGreen;
       ctx.shadowBlur = 16;
       ctx.beginPath();
-      ctx.arc(WIDTH * 0.5, cy, p.radius, 0, Math.PI * 2);
+      ctx.arc(p.x ?? WIDTH * 0.5, p.y ?? HEIGHT * 0.44, p.radius, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
 
-    if (lvl.flywheels === 2) {
-      // Coupling beam between the 2 flywheels
-      ctx.save();
-      ctx.strokeStyle = gameState.coolingPaused ? "rgba(255, 190, 59, 0.55)" : "rgba(41, 242, 154, 0.48)";
-      ctx.lineWidth = 8;
-      ctx.shadowColor = gameState.coolingPaused ? COLORS.zoneAmber : COLORS.zoneGreen;
-      ctx.shadowBlur = 14;
-      ctx.beginPath();
-      ctx.moveTo(WIDTH * 0.34 + 115, cy);
-      ctx.lineTo(WIDTH * 0.66 - 115, cy);
-      ctx.stroke();
-      ctx.restore();
-
-      drawSingleFlywheel(WIDTH * 0.34, cy, 114, gameState.displayRpm, gameState.flywheelAngle);
-      drawSingleFlywheel(
-        WIDTH * 0.66,
-        cy,
-        114,
-        Math.min(100, gameState.displayRpm * 0.96 + 2),
-        -gameState.flywheelAngle
-      );
-    } else {
-      drawSingleFlywheel(WIDTH * 0.5, cy, 148, gameState.displayRpm, gameState.flywheelAngle);
+    for (const g of gauges) {
+      drawSingleFlywheel(g);
     }
   }
 
@@ -1034,9 +1109,15 @@
   document.getElementById("btnWinRestart").addEventListener("click", startGame);
   document.getElementById("btnLoseRestart").addEventListener("click", startGame);
   document.getElementById("btnRestartHud").addEventListener("click", startGame);
-  document.getElementById("btnCool").addEventListener("click", coolFlywheel);
+  document.getElementById("btnCool").addEventListener("click", () => coolFlywheel(-1));
   btnMute.addEventListener("click", toggleMute);
-  canvas.addEventListener("click", coolFlywheel);
+  canvas.addEventListener("click", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * WIDTH;
+    const y = ((e.clientY - rect.top) / rect.height) * HEIGHT;
+    const hitIdx = gameState.gauges.findIndex((g) => Math.hypot(x - g.x, y - g.y) <= g.r + 24);
+    coolFlywheel(hitIdx);
+  });
 
   window.addEventListener("keydown", (e) => {
     gameState.input.keys[e.code] = true;
@@ -1045,16 +1126,19 @@
       startGame();
       return;
     }
-    if (
-      (e.code === "Space" ||
-        e.code === "Digit1" ||
-        e.code === "Digit2" ||
-        e.code === "Digit3" ||
-        e.code === "Digit4") &&
-      !e.repeat
-    ) {
+    if (e.repeat) return;
+    if (e.code === "Digit1") {
       e.preventDefault();
-      coolFlywheel();
+      coolFlywheel(0);
+    } else if (e.code === "Digit2") {
+      e.preventDefault();
+      coolFlywheel(1);
+    } else if (e.code === "Digit3") {
+      e.preventDefault();
+      coolFlywheel(2);
+    } else if (e.code === "Digit4" || e.code === "Space") {
+      e.preventDefault();
+      coolFlywheel(-1);
     }
   });
 
@@ -1073,6 +1157,7 @@
     requestAnimationFrame(loop);
   }
 
+  gameState.gauges = buildGaugesForLevel(1);
   syncOverlays();
   syncHud();
   requestAnimationFrame(loop);
