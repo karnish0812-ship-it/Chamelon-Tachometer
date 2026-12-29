@@ -5,6 +5,7 @@
   const { WIDTH, HEIGHT, MAX_DT, MODES, COLORS, TACHOMETER, NOISE, SENTRY, PREDATORS } = CFG;
 
   const canvas = document.getElementById("gameCanvas");
+  const canvasFrame = document.getElementById("canvasFrame");
   const ctx = canvas.getContext("2d");
 
   const hudBar = document.getElementById("hudBar");
@@ -51,12 +52,18 @@
     noiseIdleTimer: 0,
     noiseBlockTimer: 0,
     noiseBlockActiveTimer: 0,
+    gustTimer: 0,
+    gustTelegraphTimer: 0,
+    gustActive: false,
+    gustWaveAlpha: 0,
     coolingPaused: false,
     alertTriggered: false,
     muted: false,
     flywheelAngle: 0,
     gauges: [],
     coolPulses: [],
+    particles: [],
+    popups: [],
     confetti: [],
     shakeTimer: 0,
     redFlashAlpha: 0,
@@ -97,10 +104,9 @@
   };
   window.gameState = gameState;
 
-  // Lightweight Web Audio helper (respects mute toggle)
+  // Lightweight Web Audio helper with safe browser unlock (respects mute toggle)
   let audioCtx = null;
-  function playTone(freq, duration, type = "sine", volume = 0.08) {
-    if (gameState.muted) return;
+  function unlockAudio() {
     try {
       if (!audioCtx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -108,8 +114,20 @@
         audioCtx = new AudioCtx();
       }
       if (audioCtx.state === "suspended") {
-        audioCtx.resume();
+        audioCtx.resume().catch(() => {});
       }
+    } catch {
+      // Ignore audio errors on restricted environments
+    }
+  }
+  window.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
+  window.addEventListener("keydown", unlockAudio, { once: true, passive: true });
+
+  function playTone(freq, duration, type = "sine", volume = 0.08) {
+    if (gameState.muted) return;
+    unlockAudio();
+    if (!audioCtx) return;
+    try {
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       osc.type = type;
@@ -123,6 +141,36 @@
     } catch {
       // Ignore audio errors on restricted environments
     }
+  }
+
+  function spawnCoolParticles(x, y, color) {
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const spd = 95 + Math.random() * 140;
+      gameState.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        r: 2.2 + Math.random() * 2.8,
+        color,
+        alpha: 0.95,
+        life: 0.48 + Math.random() * 0.22,
+        maxLife: 0.7,
+      });
+    }
+  }
+
+  function spawnPopup(x, y, text, color) {
+    gameState.popups.push({
+      x,
+      y,
+      text,
+      color,
+      vy: -62,
+      life: 0.78,
+      maxLife: 0.78,
+    });
   }
 
   function triggerAlertFlash() {
@@ -170,6 +218,18 @@
     drift: 0.4 + (i % 3) * 0.35,
     phase: i * 0.7,
     alpha: 0.24 + (i % 4) * 0.15,
+  }));
+
+  // Floating leaf motes drifting gently on the breeze
+  const leafMotes = Array.from({ length: 14 }, (_, i) => ({
+    x: (i * 211) % WIDTH,
+    y: (i * 157) % HEIGHT,
+    vx: 18 + (i % 4) * 10,
+    vy: 14 + (i % 3) * 8,
+    size: 5 + (i % 3) * 2.5,
+    rot: i * 0.9,
+    vRot: 0.7 + (i % 3) * 0.4,
+    phase: i * 1.1,
   }));
 
   function syncOverlays() {
@@ -240,6 +300,9 @@
     const eyeWarning = gameState.predatorEyes.some((eye) => eye.state !== "IDLE");
     waitOnGlow.classList.toggle("is-visible", isPlaying && !lvl.eyeScanPenalty && eyeWarning);
     sentinelBadge.classList.toggle("is-visible", isPlaying && gameState.coolingPaused);
+    const isRedline =
+      isPlaying && gameState.gauges.some((g) => g.displayRpm > 80);
+    canvasFrame.classList.toggle("is-redline", isRedline);
     btnNextLevel.hidden = gameState.level >= gameState.levels.length;
   }
 
@@ -299,9 +362,15 @@
     gameState.noiseIdleTimer = 0;
     gameState.noiseBlockTimer = 0;
     gameState.noiseBlockActiveTimer = 0;
+    gameState.gustTimer = 0;
+    gameState.gustTelegraphTimer = 0;
+    gameState.gustActive = false;
+    gameState.gustWaveAlpha = 0;
     gameState.coolingPaused = false;
     gameState.alertTriggered = false;
     gameState.coolPulses = [];
+    gameState.particles = [];
+    gameState.popups = [];
     gameState.confetti = [];
     gameState.hazards = [];
     gameState.sentry.phase = 0;
@@ -365,6 +434,7 @@
       targetGauge.rpm = Math.min(TACHOMETER.maxRpm, targetGauge.rpm + spike);
       gameState.shakeTimer = PREDATORS.shakeDuration;
       gameState.redFlashAlpha = 0.44;
+      spawnPopup(targetGauge.x, targetGauge.y - targetGauge.r * 0.65, `+${spike}`, COLORS.zoneRed);
       playTone(170, 0.22, "sawtooth", 0.1);
     } else {
       // Pigment shift cools target gauge and emits a soft ring pulse
@@ -386,6 +456,13 @@
         color: targetGauge.tint,
         alpha: 0.72,
       });
+      spawnCoolParticles(targetGauge.x, targetGauge.y, targetGauge.tint);
+      spawnPopup(
+        targetGauge.x,
+        targetGauge.y - targetGauge.r * 0.65,
+        `-${TACHOMETER.coolAmount}`,
+        targetGauge.tint
+      );
       playTone(320 + idx * 45, 0.11, "triangle", 0.06);
     }
 
@@ -412,6 +489,19 @@
         s.y = HEIGHT + 12;
         s.x = (s.x + 173 + WIDTH) % WIDTH;
       }
+    }
+
+    // Drift leaf motes (accelerate during wind gust telegraph/wave)
+    const gustBoost = gameState.mode === MODES.PLAY && gameState.gustActive ? 4.2 : 1;
+    for (const m of leafMotes) {
+      m.x += m.vx * gustBoost * dt;
+      m.y += (m.vy + Math.sin(gameState.elapsed * 2 + m.phase) * 10) * dt;
+      m.rot += m.vRot * gustBoost * dt;
+      if (m.x > WIDTH + 24) m.x = -24;
+      if (m.y > HEIGHT + 24) m.y = -24;
+    }
+    if (gameState.gustWaveAlpha > 0) {
+      gameState.gustWaveAlpha = Math.max(0, gameState.gustWaveAlpha - dt * 1.1);
     }
 
     // Patrol sentry along the central stone walkway (calm in Level 1)
@@ -447,6 +537,31 @@
               gameState.coolingPaused = true;
               playTone(280, 0.2, "sawtooth", 0.08);
             }
+          }
+        }
+      }
+
+      // Vine Gust Interrupt (Level 4+): 1.2s directional wind streak before +8 RPM wave
+      if (lvl.vineGustInterval > 0) {
+        if (gameState.gustActive) {
+          gameState.gustTelegraphTimer -= dt;
+          if (gameState.gustTelegraphTimer <= 0) {
+            gameState.gustActive = false;
+            gameState.gustWaveAlpha = 0.42;
+            const shift = lvl.vineGustShiftRpm || 8;
+            for (const g of gameState.gauges) {
+              g.rpm = Math.min(TACHOMETER.maxRpm, g.rpm + shift);
+              spawnPopup(g.x, g.y - g.r * 0.65, `+${shift}`, "#a8ffd4");
+            }
+            gameState.rpm = Math.max(...gameState.gauges.map((g) => g.rpm));
+            playTone(240, 0.28, "sine", 0.07);
+          }
+        } else {
+          gameState.gustTimer += dt;
+          if (gameState.gustTimer >= lvl.vineGustInterval) {
+            gameState.gustTimer = 0;
+            gameState.gustActive = true;
+            gameState.gustTelegraphTimer = lvl.vineGustTelegraph || 1.2;
           }
         }
       }
@@ -539,6 +654,26 @@
       if (p.alpha <= 0 || p.radius >= p.maxRadius) {
         gameState.coolPulses.splice(i, 1);
       }
+    }
+
+    // Update cooling particle bursts
+    for (let i = gameState.particles.length - 1; i >= 0; i--) {
+      const pt = gameState.particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vx *= 0.94;
+      pt.vy *= 0.94;
+      pt.life -= dt;
+      pt.alpha = Math.max(0, pt.life / pt.maxLife);
+      if (pt.life <= 0) gameState.particles.splice(i, 1);
+    }
+
+    // Update floating -25 / +20 popups
+    for (let i = gameState.popups.length - 1; i >= 0; i--) {
+      const pop = gameState.popups[i];
+      pop.y += pop.vy * dt;
+      pop.life -= dt;
+      if (pop.life <= 0) gameState.popups.splice(i, 1);
     }
 
     syncHud();
@@ -892,14 +1027,20 @@
     ctx.arc(cx, cy, radius, startAngle, needleAngle);
     ctx.stroke();
 
+    // Crisp tapered gauge needle
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(needleAngle);
     ctx.shadowColor = zoneColor;
     ctx.shadowBlur = 12;
-    ctx.strokeStyle = COLORS.textMain;
-    ctx.lineWidth = compact ? 3.5 : 4.5;
+    ctx.fillStyle = COLORS.textMain;
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(needleAngle) * 14, cy - Math.sin(needleAngle) * 14);
-    ctx.lineTo(cx + Math.cos(needleAngle) * (radius - 20), cy + Math.sin(needleAngle) * (radius - 20));
-    ctx.stroke();
+    ctx.moveTo(-14, -(compact ? 2.5 : 3.2));
+    ctx.lineTo(radius - 18, 0);
+    ctx.lineTo(-14, compact ? 2.5 : 3.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
 
     ctx.fillStyle = zoneColor;
     ctx.beginPath();
@@ -1126,6 +1267,69 @@
     ctx.restore();
   }
 
+  function drawParticlesAndPopups() {
+    ctx.save();
+    for (const pt of gameState.particles) {
+      ctx.fillStyle = pt.color;
+      ctx.globalAlpha = pt.alpha;
+      ctx.shadowColor = pt.color;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    for (const pop of gameState.popups) {
+      const a = Math.max(0, pop.life / pop.maxLife);
+      ctx.globalAlpha = a;
+      ctx.font = "900 22px 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = pop.color;
+      ctx.shadowColor = pop.color;
+      ctx.shadowBlur = 12;
+      ctx.fillText(pop.text, pop.x, pop.y);
+    }
+    ctx.restore();
+  }
+
+  function drawLeafMotesAndWind() {
+    ctx.save();
+    // Leaf motes
+    for (const m of leafMotes) {
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.rotate(m.rot);
+      ctx.fillStyle = "rgba(140, 255, 79, 0.36)";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, m.size, m.size * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Directional wind streak telegraph (1.2s before impact, paused in WIN/LOSE)
+    if (gameState.mode === MODES.PLAY && gameState.gustActive) {
+      const progress = 1 - Math.max(0, gameState.gustTelegraphTimer / 1.2);
+      ctx.strokeStyle = `rgba(168, 255, 212, ${0.28 + progress * 0.42})`;
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      for (let i = 0; i < 6; i++) {
+        const y = 120 + i * 76;
+        const xStart = (progress * 1.2 - 0.15) * WIDTH + (i % 2) * 90;
+        ctx.beginPath();
+        ctx.moveTo(xStart - 190, y);
+        ctx.lineTo(xStart + 30, y);
+        ctx.stroke();
+      }
+    }
+
+    if (gameState.gustWaveAlpha > 0) {
+      ctx.fillStyle = `rgba(168, 255, 212, ${gameState.gustWaveAlpha * 0.22})`;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    }
+    ctx.restore();
+  }
+
   function render() {
     ctx.save();
     if (gameState.shakeTimer > 0) {
@@ -1139,6 +1343,8 @@
     drawGlowingVines();
     drawPredatorEyes();
     drawFlywheelGauge();
+    drawParticlesAndPopups();
+    drawLeafMotesAndWind();
     drawSpores();
     drawConfetti();
 

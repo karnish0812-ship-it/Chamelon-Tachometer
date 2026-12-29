@@ -130,6 +130,28 @@
         hintText: "Keys 1 / 2 / 3 Cool · Avoid Locked Lane Glow",
         hazards: [],
       },
+      {
+        id: 4,
+        name: "Wind Canopy",
+        duration: 60,
+        flywheels: 3,
+        noiseCap: 85,
+        rpmDrift: 11.2,
+        sentryCalm: false,
+        eyeScanPenalty: true,
+        eyeBlinkInterrupt: true,
+        eyeLockSpikeRpm: 22,
+        eyeLockNoise: 12,
+        noiseBlockInterval: 12,
+        noiseBlockDuration: 1.5,
+        noiseBlockThreshold: 55,
+        vineGustInterval: 15, // Wind wave every 15s
+        vineGustTelegraph: 1.2, // Directional wind streak 1.2s before impact
+        vineGustShiftRpm: 8, // +8 RPM to all gauges
+        hintDuration: 3.5,
+        hintText: "Watch Wind Streaks · Pre-Cool Before Gust (+8 RPM)",
+        hazards: [],
+      },
     ]),
   });
 })();
