@@ -2,7 +2,7 @@
   "use strict";
 
   const CFG = window.GAME_CONFIG;
-  const { WIDTH, HEIGHT, MAX_DT, MODES, COLORS, TACHOMETER, NOISE, SENTRY } = CFG;
+  const { WIDTH, HEIGHT, MAX_DT, MODES, COLORS, TACHOMETER, NOISE, SENTRY, PREDATORS } = CFG;
 
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
@@ -46,6 +46,17 @@
     muted: false,
     flywheelAngle: 0,
     coolPulses: [],
+    shakeTimer: 0,
+    redFlashAlpha: 0,
+    predatorEyes: PREDATORS.eyes.map((e, i) => ({
+      id: i,
+      x: e.x,
+      y: e.y,
+      state: "IDLE",
+      timer: e.initialDelay,
+      idleMin: e.idleMin,
+      idleMax: e.idleMax,
+    })),
     sentry: {
       x: WIDTH * 0.5,
       y: SENTRY.y,
@@ -184,6 +195,16 @@
     syncHud();
   }
 
+  function resetPredatorEyes() {
+    gameState.predatorEyes.forEach((eye, i) => {
+      const def = PREDATORS.eyes[i];
+      eye.state = "IDLE";
+      eye.timer = def.initialDelay;
+    });
+    gameState.shakeTimer = 0;
+    gameState.redFlashAlpha = 0;
+  }
+
   function startGame() {
     gameState.level = 1;
     gameState.score = 0;
@@ -198,6 +219,7 @@
     gameState.sentry.phase = 0;
     gameState.sentry.calm = true;
     gameState.sentry.x = WIDTH * 0.5;
+    resetPredatorEyes();
     alertFlash.classList.remove("is-flashing");
     setMode(MODES.PLAY);
   }
@@ -214,14 +236,25 @@
   function coolFlywheel() {
     if (gameState.mode !== MODES.PLAY) return;
 
-    // Pigment shift cools the flywheel and emits a soft ring pulse
-    gameState.rpm = Math.max(TACHOMETER.minRpm, gameState.rpm - TACHOMETER.coolAmount);
-    gameState.coolPulses.push({
-      radius: 158,
-      maxRadius: 268,
-      alpha: 0.72,
-    });
-    playTone(320, 0.11, "triangle", 0.06);
+    // Check if any predator eye is actively scanning during the shift
+    const caughtScanning = gameState.predatorEyes.some((eye) => eye.state === "SCAN");
+
+    if (caughtScanning) {
+      // +20 RPM spike & brief red screen-shake
+      gameState.rpm = Math.min(TACHOMETER.maxRpm, gameState.rpm + PREDATORS.spikeRpm);
+      gameState.shakeTimer = PREDATORS.shakeDuration;
+      gameState.redFlashAlpha = 0.42;
+      playTone(170, 0.22, "sawtooth", 0.1);
+    } else {
+      // Pigment shift cools the flywheel and emits a soft ring pulse
+      gameState.rpm = Math.max(TACHOMETER.minRpm, gameState.rpm - TACHOMETER.coolAmount);
+      gameState.coolPulses.push({
+        radius: 158,
+        maxRadius: 268,
+        alpha: 0.72,
+      });
+      playTone(320, 0.11, "triangle", 0.06);
+    }
 
     // Noise rises +10 on each pigment shift and resets idle timer
     gameState.noise = Math.min(NOISE.max, gameState.noise + NOISE.shiftRise);
@@ -263,10 +296,35 @@
       if (gameState.noiseIdleTimer >= NOISE.idleDelay && gameState.noise > NOISE.min) {
         gameState.noise = Math.max(NOISE.min, gameState.noise - NOISE.drainRate * dt);
       }
+
+      // Update 3 camouflaged predator eyes: IDLE -> TELEGRAPH (1.5s) -> SCAN
+      for (const eye of gameState.predatorEyes) {
+        eye.timer -= dt;
+        if (eye.timer <= 0) {
+          if (eye.state === "IDLE") {
+            eye.state = "TELEGRAPH";
+            eye.timer = PREDATORS.telegraphDuration;
+          } else if (eye.state === "TELEGRAPH") {
+            eye.state = "SCAN";
+            eye.timer = PREDATORS.scanDuration;
+          } else {
+            eye.state = "IDLE";
+            eye.timer = eye.idleMin + Math.random() * (eye.idleMax - eye.idleMin);
+          }
+        }
+      }
     } else if (gameState.mode === MODES.MENU) {
       // Calm animated showcase needle in MENU
       const showcaseRpm = 42 + Math.sin(gameState.elapsed * 0.9) * 28;
       gameState.rpm = Math.max(TACHOMETER.minRpm, Math.min(TACHOMETER.maxRpm, showcaseRpm));
+    }
+
+    // Decay brief red screen-shake
+    if (gameState.shakeTimer > 0) {
+      gameState.shakeTimer = Math.max(0, gameState.shakeTimer - dt);
+    }
+    if (gameState.redFlashAlpha > 0) {
+      gameState.redFlashAlpha = Math.max(0, gameState.redFlashAlpha - dt * 1.45);
     }
 
     // Smooth damped needle interpolation
@@ -679,13 +737,127 @@
     ctx.restore();
   }
 
+  function drawPredatorEyes() {
+    const r = PREDATORS.ringRadius;
+    for (const eye of gameState.predatorEyes) {
+      const { x, y, state, timer } = eye;
+      ctx.save();
+
+      // Subtle dark camouflaged backing disc
+      ctx.fillStyle = "rgba(4, 20, 14, 0.72)";
+      ctx.strokeStyle =
+        state === "SCAN"
+          ? "rgba(255, 93, 108, 0.55)"
+          : state === "TELEGRAPH"
+          ? "rgba(255, 190, 59, 0.45)"
+          : "rgba(41, 242, 154, 0.24)";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (state === "IDLE") {
+        // Glowing eye-closed icon (gentle breathing pulse)
+        const pulse = 0.68 + Math.sin(gameState.elapsed * 2.2 + eye.id * 1.7) * 0.22;
+        ctx.strokeStyle = `rgba(111, 247, 190, ${pulse})`;
+        ctx.shadowColor = COLORS.zoneGreen;
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(x, y - 3, 11, Math.PI * 0.18, Math.PI * 0.82);
+        ctx.stroke();
+        // Tiny closed lashes
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(x - 6, y + 7);
+        ctx.lineTo(x - 8, y + 11);
+        ctx.moveTo(x, y + 8);
+        ctx.lineTo(x, y + 12);
+        ctx.moveTo(x + 6, y + 7);
+        ctx.lineTo(x + 8, y + 11);
+        ctx.stroke();
+      } else if (state === "TELEGRAPH") {
+        // Crisp 1.5s amber warning countdown ring
+        const progress = Math.max(0, Math.min(1, timer / PREDATORS.telegraphDuration));
+        ctx.strokeStyle = "rgba(255, 190, 59, 0.22)";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(x, y, r + 6, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.zoneAmber;
+        ctx.shadowColor = COLORS.zoneAmber;
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(x, y, r + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+        ctx.stroke();
+
+        // Half-opening amber eye
+        ctx.fillStyle = "rgba(255, 190, 59, 0.25)";
+        ctx.beginPath();
+        ctx.ellipse(x, y, 13, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = COLORS.zoneAmber;
+        ctx.beginPath();
+        ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Active SCAN: bright open predator eye with pulsing red ring
+        const pulse = 0.8 + Math.sin(gameState.elapsed * 16) * 0.2;
+        ctx.strokeStyle = COLORS.zoneRed;
+        ctx.shadowColor = COLORS.zoneRed;
+        ctx.shadowBlur = 18;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(x, y, r + 7, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Eye sclera / iris glow
+        ctx.fillStyle = `rgba(255, 93, 108, ${0.32 * pulse})`;
+        ctx.beginPath();
+        ctx.moveTo(x - 16, y);
+        ctx.quadraticCurveTo(x, y - 13, x + 16, y);
+        ctx.quadraticCurveTo(x, y + 13, x - 16, y);
+        ctx.fill();
+        ctx.strokeStyle = COLORS.zoneRed;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        // Slit pupil
+        ctx.fillStyle = "#ffe5e8";
+        ctx.beginPath();
+        ctx.ellipse(x, y, 3.2, 8.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
   function render() {
+    ctx.save();
+    if (gameState.shakeTimer > 0) {
+      const mag = PREDATORS.shakeIntensity * (gameState.shakeTimer / PREDATORS.shakeDuration);
+      ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
+    }
+
     drawLayeredJungle();
     drawStoneWalkway();
     drawPatrollingSentry();
     drawGlowingVines();
+    drawPredatorEyes();
     drawFlywheelGauge();
     drawSpores();
+
+    if (gameState.redFlashAlpha > 0) {
+      ctx.fillStyle = `rgba(255, 62, 82, ${gameState.redFlashAlpha})`;
+      ctx.fillRect(-20, -20, WIDTH + 40, HEIGHT + 40);
+    }
+    ctx.restore();
   }
 
   // Event wiring

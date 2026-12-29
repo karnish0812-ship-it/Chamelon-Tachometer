@@ -64,6 +64,20 @@
       coneHalfAngle: 0.34,
     }),
 
+    PREDATORS: Object.freeze({
+      telegraphDuration: 1.5, // 1.5s amber warning ring before active scan
+      scanDuration: 1.6, // Active scan window
+      spikeRpm: 20, // +20 RPM spike if shifting during active scan
+      shakeDuration: 0.32,
+      shakeIntensity: 9,
+      ringRadius: 28,
+      eyes: Object.freeze([
+        { x: 112, y: 270, idleMin: 3.4, idleMax: 5.2, initialDelay: 2.2 },
+        { x: 235, y: 185, idleMin: 4.0, idleMax: 6.0, initialDelay: 5.0 },
+        { x: 1168, y: 255, idleMin: 3.6, idleMax: 5.6, initialDelay: 3.6 },
+      ]),
+    }),
+
     LEVELS: Object.freeze([
       { id: 1, name: "Canopy Start", targetScore: 100, sentryCalm: true, hazards: [] },
     ]),
