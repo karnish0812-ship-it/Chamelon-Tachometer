@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>G0953: Chameleon Tachometer</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="stage-shell">
+    <div class="canvas-frame" id="canvasFrame">
+      <canvas id="gameCanvas" width="1280" height="720" aria-label="Chameleon Tachometer Game Canvas"></canvas>
+
+      <!-- Minimal HUD Pills (visible in PLAY state) -->
+      <header class="hud-bar" id="hudBar" aria-live="polite">
+        <div class="hud-group">
+          <div class="hud-pill" id="pillLevel">
+            <span class="pill-label">LVL</span>
+            <span class="pill-value" id="hudLevel">1</span>
+          </div>
+          <div class="hud-pill" id="pillScore">
+            <span class="pill-label">SCORE</span>
+            <span class="pill-value" id="hudScore">0</span>
+          </div>
+        </div>
+
+        <div class="hud-group">
+          <div class="hud-pill hud-pill--accent" id="pillRpm">
+            <span class="pill-label">RPM</span>
+            <span class="pill-value" id="hudRpm">0</span>
+          </div>
+          <div class="hud-pill" id="pillTime">
+            <span class="pill-label">TIME</span>
+            <span class="pill-value" id="hudTime">0.0s</span>
+          </div>
+          <button class="hud-pill hud-pill--btn" id="btnRestartHud" type="button" title="Restart (R)">
+            <span class="pill-key">R</span>
+            <span class="pill-label">RESET</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- MENU Overlay -->
+      <section class="overlay overlay--active" id="overlayMenu" data-overlay="MENU">
+        <div class="overlay-card">
+          <p class="eyebrow">G0953</p>
+          <h1 class="title">Chameleon Tachometer</h1>
+          <button class="btn-play" id="btnPlay" type="button">PLAY</button>
+          <p class="hint">Press <kbd>R</kbd> anytime to restart</p>
+        </div>
+      </section>
+
+      <!-- WIN Overlay -->
+      <section class="overlay" id="overlayWin" data-overlay="WIN">
+        <div class="overlay-card overlay-card--win">
+          <p class="eyebrow">CLEAR</p>
+          <h2 class="title title--sm">WIN</h2>
+          <div class="stat-row">
+            <div class="stat-pill">
+              <span class="pill-label">SCORE</span>
+              <span class="pill-value" id="winScore">0</span>
+            </div>
+            <div class="stat-pill">
+              <span class="pill-label">TIME</span>
+              <span class="pill-value" id="winTime">0.0s</span>
+            </div>
+          </div>
+          <button class="btn-play" id="btnWinRestart" type="button">PLAY</button>
+          <p class="hint">Press <kbd>R</kbd> for instant restart</p>
+        </div>
+      </section>
+
+      <!-- LOSE Overlay -->
+      <section class="overlay" id="overlayLose" data-overlay="LOSE">
+        <div class="overlay-card overlay-card--lose">
+          <p class="eyebrow">OVERHEAT</p>
+          <h2 class="title title--sm">LOSE</h2>
+          <div class="stat-row">
+            <div class="stat-pill">
+              <span class="pill-label">SCORE</span>
+              <span class="pill-value" id="loseScore">0</span>
+            </div>
+            <div class="stat-pill">
+              <span class="pill-label">TIME</span>
+              <span class="pill-value" id="loseTime">0.0s</span>
+            </div>
+          </div>
+          <button class="btn-play btn-play--lose" id="btnLoseRestart" type="button">RETRY</button>
+          <p class="hint">Press <kbd>R</kbd> for instant restart</p>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="src/config.js"></script>
+  <script src="src/game.js"></script>
+</body>
+</html>
