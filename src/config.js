@@ -79,7 +79,18 @@
     }),
 
     LEVELS: Object.freeze([
-      { id: 1, name: "Canopy Start", targetScore: 100, sentryCalm: true, hazards: [] },
+      {
+        id: 1,
+        name: "Canopy Start",
+        duration: 40, // 40s guided starter
+        flywheels: 1,
+        rpmDrift: 8.5, // Gentle RPM drift
+        sentryCalm: true,
+        eyeScanPenalty: false, // Disabled in Level 1; show friendly Wait on Glow pulse
+        hintDuration: 3.0,
+        hintText: "Click / 1-4 Cool · Watch Glow · Keep Noise Low",
+        hazards: [],
+      },
     ]),
   });
 })();

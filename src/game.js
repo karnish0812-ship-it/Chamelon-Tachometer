@@ -14,6 +14,8 @@
   const hudNoise = document.getElementById("hudNoise");
   const noiseFill = document.getElementById("noiseFill");
   const alertFlash = document.getElementById("alertFlash");
+  const hintStrip = document.getElementById("hintStrip");
+  const waitOnGlow = document.getElementById("waitOnGlow");
 
   const btnMute = document.getElementById("btnMute");
   const iconSoundOn = document.getElementById("iconSoundOn");
@@ -37,6 +39,8 @@
     level: 1,
     score: 0,
     time: 0,
+    timeLeft: CFG.LEVELS[0].duration,
+    hintTimer: 0,
     elapsed: 0,
     rpm: TACHOMETER.idleRpm,
     displayRpm: TACHOMETER.idleRpm,
@@ -46,6 +50,7 @@
     muted: false,
     flywheelAngle: 0,
     coolPulses: [],
+    confetti: [],
     shakeTimer: 0,
     redFlashAlpha: 0,
     predatorEyes: PREDATORS.eyes.map((e, i) => ({
@@ -173,10 +178,41 @@
     return COLORS.zoneGreen;
   }
 
+  function getCurrentLevel() {
+    return (
+      gameState.levels.find((lvl) => lvl.id === gameState.level) ||
+      gameState.levels[0]
+    );
+  }
+
+  function spawnConfetti() {
+    const palette = ["#29f29a", "#8cff4f", "#6ff7be", "#ffd166", "#eafff5", "#4ef5ff"];
+    gameState.confetti = Array.from({ length: 84 }, (_, i) => ({
+      x: WIDTH * (0.15 + Math.random() * 0.7),
+      y: HEIGHT * (0.2 + Math.random() * 0.25),
+      vx: (Math.random() - 0.5) * 260,
+      vy: -140 - Math.random() * 220,
+      size: 4 + Math.random() * 6,
+      rot: Math.random() * Math.PI * 2,
+      vRot: (Math.random() - 0.5) * 8,
+      color: palette[i % palette.length],
+      alpha: 1,
+    }));
+  }
+
+  function triggerWin() {
+    spawnConfetti();
+    playTone(523.25, 0.14, "triangle", 0.08);
+    setTimeout(() => playTone(659.25, 0.16, "triangle", 0.08), 110);
+    setTimeout(() => playTone(783.99, 0.28, "triangle", 0.09), 220);
+    setMode(MODES.WIN);
+  }
+
   function syncHud() {
     const noiseVal = Math.round(gameState.noise);
+    const displayTimer = Math.max(0, gameState.timeLeft);
     hudLevel.textContent = String(gameState.level);
-    hudTime.textContent = `${gameState.time.toFixed(1)}s`;
+    hudTime.textContent = `${displayTimer.toFixed(1)}s`;
     hudNoise.textContent = String(noiseVal);
     noiseFill.style.width = `${Math.max(0, Math.min(100, noiseVal))}%`;
     noiseFill.style.backgroundColor =
@@ -186,6 +222,12 @@
     winTime.textContent = `${gameState.time.toFixed(1)}s`;
     loseNoise.textContent = String(noiseVal);
     loseTime.textContent = `${gameState.time.toFixed(1)}s`;
+
+    const isPlaying = gameState.mode === MODES.PLAY;
+    hintStrip.classList.toggle("is-visible", isPlaying && gameState.hintTimer > 0);
+    const lvl = getCurrentLevel();
+    const eyeWarning = gameState.predatorEyes.some((eye) => eye.state !== "IDLE");
+    waitOnGlow.classList.toggle("is-visible", isPlaying && !lvl.eyeScanPenalty && eyeWarning);
   }
 
   function setMode(nextMode) {
@@ -207,17 +249,22 @@
 
   function startGame() {
     gameState.level = 1;
+    const lvl = getCurrentLevel();
     gameState.score = 0;
     gameState.time = 0;
+    gameState.timeLeft = lvl.duration || 40;
+    gameState.hintTimer = lvl.hintDuration || 3.0;
+    hintStrip.textContent = lvl.hintText || "Click / 1-4 Cool · Watch Glow · Keep Noise Low";
     gameState.rpm = TACHOMETER.idleRpm;
     gameState.displayRpm = TACHOMETER.idleRpm;
     gameState.noise = 0;
     gameState.noiseIdleTimer = 0;
     gameState.alertTriggered = false;
     gameState.coolPulses = [];
+    gameState.confetti = [];
     gameState.hazards = [];
     gameState.sentry.phase = 0;
-    gameState.sentry.calm = true;
+    gameState.sentry.calm = Boolean(lvl.sentryCalm);
     gameState.sentry.x = WIDTH * 0.5;
     resetPredatorEyes();
     alertFlash.classList.remove("is-flashing");
@@ -236,8 +283,10 @@
   function coolFlywheel() {
     if (gameState.mode !== MODES.PLAY) return;
 
+    const lvl = getCurrentLevel();
     // Check if any predator eye is actively scanning during the shift
-    const caughtScanning = gameState.predatorEyes.some((eye) => eye.state === "SCAN");
+    const caughtScanning =
+      lvl.eyeScanPenalty && gameState.predatorEyes.some((eye) => eye.state === "SCAN");
 
     if (caughtScanning) {
       // +20 RPM spike & brief red screen-shake
@@ -287,9 +336,16 @@
     gameState.sentry.dir = gameState.sentry.x >= prevX ? 1 : -1;
 
     if (gameState.mode === MODES.PLAY) {
+      const lvl = getCurrentLevel();
       gameState.time += dt;
-      // Gentle climb so player can test cooling immediately
-      gameState.rpm = Math.min(TACHOMETER.maxRpm, gameState.rpm + TACHOMETER.riseRate * dt);
+      gameState.timeLeft = Math.max(0, gameState.timeLeft - dt);
+      if (gameState.hintTimer > 0) {
+        gameState.hintTimer = Math.max(0, gameState.hintTimer - dt);
+      }
+
+      // Gentle RPM drift configured per level
+      const drift = lvl.rpmDrift ?? TACHOMETER.riseRate;
+      gameState.rpm = Math.min(TACHOMETER.maxRpm, gameState.rpm + drift * dt);
 
       // Noise drains -6/s after 1.2s idle
       gameState.noiseIdleTimer += dt;
@@ -311,6 +367,24 @@
             eye.state = "IDLE";
             eye.timer = eye.idleMin + Math.random() * (eye.idleMax - eye.idleMin);
           }
+        }
+      }
+
+      // Clear level when countdown reaches 0
+      if (gameState.timeLeft <= 0) {
+        triggerWin();
+      }
+    } else if (gameState.mode === MODES.WIN) {
+      // Animate celebratory confetti & vine sparkles
+      for (const c of gameState.confetti) {
+        c.vy += 320 * dt;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        c.rot += c.vRot * dt;
+        if (c.y > HEIGHT + 24) {
+          c.y = -16;
+          c.x = WIDTH * (0.1 + Math.random() * 0.8);
+          c.vy = 60 + Math.random() * 110;
         }
       }
     } else if (gameState.mode === MODES.MENU) {
@@ -838,6 +912,22 @@
     }
   }
 
+  function drawConfetti() {
+    if (gameState.confetti.length === 0) return;
+    ctx.save();
+    for (const c of gameState.confetti) {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.rot);
+      ctx.fillStyle = c.color;
+      ctx.shadowColor = c.color;
+      ctx.shadowBlur = 10;
+      ctx.fillRect(-c.size * 0.5, -c.size * 0.3, c.size, c.size * 0.6);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   function render() {
     ctx.save();
     if (gameState.shakeTimer > 0) {
@@ -852,6 +942,7 @@
     drawPredatorEyes();
     drawFlywheelGauge();
     drawSpores();
+    drawConfetti();
 
     if (gameState.redFlashAlpha > 0) {
       ctx.fillStyle = `rgba(255, 62, 82, ${gameState.redFlashAlpha})`;
@@ -876,7 +967,14 @@
       startGame();
       return;
     }
-    if ((e.code === "Space" || e.code === "Digit1") && !e.repeat) {
+    if (
+      (e.code === "Space" ||
+        e.code === "Digit1" ||
+        e.code === "Digit2" ||
+        e.code === "Digit3" ||
+        e.code === "Digit4") &&
+      !e.repeat
+    ) {
       e.preventDefault();
       coolFlywheel();
     }
