@@ -68,6 +68,7 @@
       timer: e.initialDelay,
       idleMin: e.idleMin,
       idleMax: e.idleMax,
+      lockedLane: i % 3,
     })),
     sentry: {
       x: WIDTH * 0.5,
@@ -250,10 +251,13 @@
   }
 
   function resetPredatorEyes() {
+    const lvl = getCurrentLevel();
     gameState.predatorEyes.forEach((eye, i) => {
       const def = PREDATORS.eyes[i];
       eye.state = "IDLE";
-      eye.timer = def.initialDelay;
+      eye.lockedLane = i % 3;
+      // Alternating staggered cycles for Level 3 eye blink interrupt
+      eye.timer = lvl.eyeBlinkInterrupt ? 1.8 + i * 2.4 : def.initialDelay;
     });
     gameState.shakeTimer = 0;
     gameState.redFlashAlpha = 0;
@@ -344,15 +348,23 @@
     if (!targetGauge) return;
 
     const lvl = getCurrentLevel();
-    // Check if any predator eye is actively scanning during the shift
-    const caughtScanning =
-      lvl.eyeScanPenalty && gameState.predatorEyes.some((eye) => eye.state === "SCAN");
+    // Check if any predator eye is actively scanning (or locked onto this lane in Level 3)
+    const lockingEye = lvl.eyeBlinkInterrupt
+      ? gameState.predatorEyes.find((eye) => eye.state === "SCAN" && eye.lockedLane === idx)
+      : null;
+    const caughtScanning = lvl.eyeBlinkInterrupt
+      ? Boolean(lockingEye)
+      : lvl.eyeScanPenalty && gameState.predatorEyes.some((eye) => eye.state === "SCAN");
 
+    let noiseRise = NOISE.shiftRise;
     if (caughtScanning) {
-      // +20 RPM spike & brief red screen-shake
-      targetGauge.rpm = Math.min(TACHOMETER.maxRpm, targetGauge.rpm + PREDATORS.spikeRpm);
+      const spike = lvl.eyeBlinkInterrupt ? (lvl.eyeLockSpikeRpm || 22) : PREDATORS.spikeRpm;
+      if (lvl.eyeBlinkInterrupt) {
+        noiseRise = lvl.eyeLockNoise || 12;
+      }
+      targetGauge.rpm = Math.min(TACHOMETER.maxRpm, targetGauge.rpm + spike);
       gameState.shakeTimer = PREDATORS.shakeDuration;
-      gameState.redFlashAlpha = 0.42;
+      gameState.redFlashAlpha = 0.44;
       playTone(170, 0.22, "sawtooth", 0.1);
     } else {
       // Pigment shift cools target gauge and emits a soft ring pulse
@@ -379,9 +391,9 @@
 
     gameState.rpm = Math.max(...gauges.map((g) => g.rpm));
 
-    // Noise rises +10 on each pigment shift and resets idle timer
+    // Noise rises (+10 normal shift, +12 locked lane interrupt) and resets idle timer
     const cap = gameState.noiseCap || NOISE.max;
-    gameState.noise = Math.min(cap, gameState.noise + NOISE.shiftRise);
+    gameState.noise = Math.min(cap, gameState.noise + noiseRise);
     gameState.noiseIdleTimer = 0;
 
     if (gameState.noise >= cap) {
@@ -924,6 +936,40 @@
 
   function drawFlywheelGauge() {
     const gauges = gameState.gauges;
+    const lvl = getCurrentLevel();
+
+    // Draw subtle lane-lock beams & countdown rings in Level 3 (eye blink interrupt)
+    if (lvl.eyeBlinkInterrupt) {
+      for (const eye of gameState.predatorEyes) {
+        if (eye.state === "IDLE") continue;
+        const g = gauges[eye.lockedLane];
+        if (!g) continue;
+        const isScan = eye.state === "SCAN";
+        const color = isScan ? COLORS.zoneRed : COLORS.zoneAmber;
+        const maxT = isScan ? PREDATORS.scanDuration : PREDATORS.telegraphDuration;
+        const pct = Math.max(0, Math.min(1, eye.timer / maxT));
+
+        ctx.save();
+        ctx.strokeStyle = isScan ? "rgba(255, 93, 108, 0.34)" : "rgba(255, 190, 59, 0.24)";
+        ctx.lineWidth = isScan ? 3.5 : 2;
+        ctx.setLineDash(isScan ? [] : [8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(eye.x, eye.y);
+        ctx.lineTo(g.x, g.y);
+        ctx.stroke();
+
+        // Red/amber countdown ring around the locked lane gauge
+        ctx.setLineDash([]);
+        ctx.strokeStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.arc(g.x, g.y, g.r + 30, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
 
     // Draw vine coupling beams between adjacent flywheels
     if (gauges.length > 1) {

@@ -114,17 +114,20 @@
       {
         id: 3,
         name: "Split Canopy",
-        duration: 55,
+        duration: 60, // 60s Level 3
         flywheels: 3, // 3 coupled flywheels across split upper/lower lanes
         noiseCap: 85,
         rpmDrift: 11.0,
         sentryCalm: false,
         eyeScanPenalty: true,
+        eyeBlinkInterrupt: true, // Alternating lane-locked eye blink interrupt
+        eyeLockSpikeRpm: 22, // +22 RPM spike if shifting locked lane
+        eyeLockNoise: 12, // +12 Noise if shifting locked lane
         noiseBlockInterval: 11,
         noiseBlockDuration: 1.5,
         noiseBlockThreshold: 55,
         hintDuration: 3.5,
-        hintText: "Keys 1 / 2 / 3 Cool · Adjacent +5 RPM Pull",
+        hintText: "Keys 1 / 2 / 3 Cool · Avoid Locked Lane Glow",
         hazards: [],
       },
     ]),
