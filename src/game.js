@@ -16,6 +16,8 @@
   const alertFlash = document.getElementById("alertFlash");
   const hintStrip = document.getElementById("hintStrip");
   const waitOnGlow = document.getElementById("waitOnGlow");
+  const sentinelBadge = document.getElementById("sentinelBadge");
+  const btnNextLevel = document.getElementById("btnNextLevel");
 
   const btnMute = document.getElementById("btnMute");
   const iconSoundOn = document.getElementById("iconSoundOn");
@@ -45,7 +47,11 @@
     rpm: TACHOMETER.idleRpm,
     displayRpm: TACHOMETER.idleRpm,
     noise: 0,
+    noiseCap: 100,
     noiseIdleTimer: 0,
+    noiseBlockTimer: 0,
+    noiseBlockActiveTimer: 0,
+    coolingPaused: false,
     alertTriggered: false,
     muted: false,
     flywheelAngle: 0,
@@ -83,6 +89,7 @@
     },
     setMode,
     restart: startGame,
+    startLevel,
     coolFlywheel,
     toggleMute,
   };
@@ -210,17 +217,19 @@
 
   function syncHud() {
     const noiseVal = Math.round(gameState.noise);
+    const cap = gameState.noiseCap || NOISE.max;
     const displayTimer = Math.max(0, gameState.timeLeft);
     hudLevel.textContent = String(gameState.level);
     hudTime.textContent = `${displayTimer.toFixed(1)}s`;
-    hudNoise.textContent = String(noiseVal);
-    noiseFill.style.width = `${Math.max(0, Math.min(100, noiseVal))}%`;
+    hudNoise.textContent = `${noiseVal}/${cap}`;
+    const noisePct = (noiseVal / cap) * 100;
+    noiseFill.style.width = `${Math.max(0, Math.min(100, noisePct))}%`;
     noiseFill.style.backgroundColor =
-      noiseVal >= 80 ? COLORS.zoneRed : noiseVal >= 50 ? COLORS.zoneAmber : COLORS.zoneGreen;
+      noisePct >= 80 ? COLORS.zoneRed : noisePct >= 50 ? COLORS.zoneAmber : COLORS.zoneGreen;
 
     winLevel.textContent = String(gameState.level);
     winTime.textContent = `${gameState.time.toFixed(1)}s`;
-    loseNoise.textContent = String(noiseVal);
+    loseNoise.textContent = `${noiseVal}/${cap}`;
     loseTime.textContent = `${gameState.time.toFixed(1)}s`;
 
     const isPlaying = gameState.mode === MODES.PLAY;
@@ -228,6 +237,8 @@
     const lvl = getCurrentLevel();
     const eyeWarning = gameState.predatorEyes.some((eye) => eye.state !== "IDLE");
     waitOnGlow.classList.toggle("is-visible", isPlaying && !lvl.eyeScanPenalty && eyeWarning);
+    sentinelBadge.classList.toggle("is-visible", isPlaying && gameState.coolingPaused);
+    btnNextLevel.hidden = gameState.level >= gameState.levels.length;
   }
 
   function setMode(nextMode) {
@@ -247,8 +258,8 @@
     gameState.redFlashAlpha = 0;
   }
 
-  function startGame() {
-    gameState.level = 1;
+  function startLevel(levelId) {
+    gameState.level = levelId;
     const lvl = getCurrentLevel();
     gameState.score = 0;
     gameState.time = 0;
@@ -258,7 +269,11 @@
     gameState.rpm = TACHOMETER.idleRpm;
     gameState.displayRpm = TACHOMETER.idleRpm;
     gameState.noise = 0;
+    gameState.noiseCap = lvl.noiseCap || NOISE.max;
     gameState.noiseIdleTimer = 0;
+    gameState.noiseBlockTimer = 0;
+    gameState.noiseBlockActiveTimer = 0;
+    gameState.coolingPaused = false;
     gameState.alertTriggered = false;
     gameState.coolPulses = [];
     gameState.confetti = [];
@@ -266,15 +281,20 @@
     gameState.sentry.phase = 0;
     gameState.sentry.calm = Boolean(lvl.sentryCalm);
     gameState.sentry.x = WIDTH * 0.5;
+    gameState.sentry.y = SENTRY.y;
     resetPredatorEyes();
     alertFlash.classList.remove("is-flashing");
     setMode(MODES.PLAY);
   }
 
+  function startGame() {
+    startLevel(gameState.level || 1);
+  }
+
   function triggerNoiseLose() {
     if (gameState.alertTriggered) return;
     gameState.alertTriggered = true;
-    gameState.noise = NOISE.max;
+    gameState.noise = gameState.noiseCap || NOISE.max;
     loseReason.textContent = "ALERT";
     triggerAlertFlash();
     setMode(MODES.LOSE);
@@ -282,6 +302,12 @@
 
   function coolFlywheel() {
     if (gameState.mode !== MODES.PLAY) return;
+
+    // Noise Block interrupt pauses cooling for 1.5s while sentinel is listening
+    if (gameState.coolingPaused) {
+      playTone(190, 0.08, "square", 0.05);
+      return;
+    }
 
     const lvl = getCurrentLevel();
     // Check if any predator eye is actively scanning during the shift
@@ -306,10 +332,11 @@
     }
 
     // Noise rises +10 on each pigment shift and resets idle timer
-    gameState.noise = Math.min(NOISE.max, gameState.noise + NOISE.shiftRise);
+    const cap = gameState.noiseCap || NOISE.max;
+    gameState.noise = Math.min(cap, gameState.noise + NOISE.shiftRise);
     gameState.noiseIdleTimer = 0;
 
-    if (gameState.noise >= NOISE.max) {
+    if (gameState.noise >= cap) {
       triggerNoiseLose();
     }
   }
@@ -334,6 +361,9 @@
     gameState.sentry.phase += dt * sentrySpeed;
     gameState.sentry.x = WIDTH * 0.5 + Math.sin(gameState.sentry.phase) * SENTRY.patrolHalfWidth;
     gameState.sentry.dir = gameState.sentry.x >= prevX ? 1 : -1;
+    // Step closer on the walkway during a Noise Block interrupt
+    const targetSentryY = gameState.coolingPaused ? SENTRY.y - 36 : SENTRY.y;
+    gameState.sentry.y += (targetSentryY - gameState.sentry.y) * Math.min(1, dt * 6);
 
     if (gameState.mode === MODES.PLAY) {
       const lvl = getCurrentLevel();
@@ -341,6 +371,24 @@
       gameState.timeLeft = Math.max(0, gameState.timeLeft - dt);
       if (gameState.hintTimer > 0) {
         gameState.hintTimer = Math.max(0, gameState.hintTimer - dt);
+      }
+
+      // Noise Block pulse every 12s (Level 2+): pauses cooling for 1.5s if Noise > 55
+      if (lvl.noiseBlockInterval > 0) {
+        if (gameState.noiseBlockActiveTimer > 0) {
+          gameState.noiseBlockActiveTimer = Math.max(0, gameState.noiseBlockActiveTimer - dt);
+          gameState.coolingPaused = gameState.noiseBlockActiveTimer > 0;
+        } else {
+          gameState.noiseBlockTimer += dt;
+          if (gameState.noiseBlockTimer >= lvl.noiseBlockInterval) {
+            gameState.noiseBlockTimer = 0;
+            if (gameState.noise > (lvl.noiseBlockThreshold || 55)) {
+              gameState.noiseBlockActiveTimer = lvl.noiseBlockDuration || 1.5;
+              gameState.coolingPaused = true;
+              playTone(280, 0.2, "sawtooth", 0.08);
+            }
+          }
+        }
       }
 
       // Gentle RPM drift configured per level
@@ -667,10 +715,7 @@
     ctx.restore();
   }
 
-  function drawFlywheelGauge() {
-    const cx = WIDTH * 0.5;
-    const cy = HEIGHT * 0.45;
-    const radius = 148;
+  function drawSingleFlywheel(cx, cy, radius, rpmValue, angle) {
     const startAngle = Math.PI * 0.75;
     const sweep = Math.PI * 1.5;
     const endAngle = startAngle + sweep;
@@ -682,28 +727,18 @@
 
     const greenEndAngle = rpmToAngle(TACHOMETER.greenEnd);
     const amberEndAngle = rpmToAngle(TACHOMETER.amberEnd);
-    const needleAngle = rpmToAngle(gameState.displayRpm);
-    const zoneColor = getZoneColor(gameState.displayRpm);
+    const needleAngle = rpmToAngle(rpmValue);
+    const zoneColor = gameState.coolingPaused ? COLORS.zoneAmber : getZoneColor(rpmValue);
 
     ctx.save();
-
-    for (const p of gameState.coolPulses) {
-      ctx.strokeStyle = `rgba(111, 247, 190, ${Math.max(0, p.alpha)})`;
-      ctx.lineWidth = 4;
-      ctx.shadowColor = COLORS.zoneGreen;
-      ctx.shadowBlur = 16;
-      ctx.beginPath();
-      ctx.arc(cx, cy, p.radius, 0, Math.PI * 2);
-      ctx.stroke();
-    }
 
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(gameState.flywheelAngle);
+    ctx.rotate(angle);
     ctx.strokeStyle = "rgba(41, 242, 154, 0.16)";
     ctx.lineWidth = 6;
     ctx.beginPath();
-    ctx.arc(0, 0, radius + 34, 0, Math.PI * 2);
+    ctx.arc(0, 0, radius + 30, 0, Math.PI * 2);
     ctx.stroke();
 
     const notches = 12;
@@ -712,22 +747,22 @@
       ctx.strokeStyle = i % 3 === 0 ? "rgba(111, 247, 190, 0.34)" : "rgba(41, 242, 154, 0.18)";
       ctx.lineWidth = i % 3 === 0 ? 5 : 3;
       ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * (radius + 26), Math.sin(a) * (radius + 26));
-      ctx.lineTo(Math.cos(a) * (radius + 42), Math.sin(a) * (radius + 42));
+      ctx.moveTo(Math.cos(a) * (radius + 22), Math.sin(a) * (radius + 22));
+      ctx.lineTo(Math.cos(a) * (radius + 38), Math.sin(a) * (radius + 38));
       ctx.stroke();
     }
     ctx.restore();
 
     ctx.shadowBlur = 0;
     ctx.fillStyle = "rgba(3, 18, 12, 0.84)";
-    ctx.strokeStyle = "rgba(41, 242, 154, 0.32)";
+    ctx.strokeStyle = gameState.coolingPaused ? "rgba(255, 190, 59, 0.65)" : "rgba(41, 242, 154, 0.32)";
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(cx, cy, radius + 22, 0, Math.PI * 2);
+    ctx.arc(cx, cy, radius + 20, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.lineWidth = 18;
+    ctx.lineWidth = radius < 130 ? 14 : 18;
     ctx.lineCap = "round";
     ctx.strokeStyle = COLORS.dialTrack;
     ctx.beginPath();
@@ -735,7 +770,6 @@
     ctx.stroke();
 
     ctx.lineCap = "butt";
-    ctx.lineWidth = 18;
     ctx.strokeStyle = "rgba(41, 242, 154, 0.52)";
     ctx.beginPath();
     ctx.arc(cx, cy, radius, startAngle, greenEndAngle);
@@ -751,23 +785,24 @@
     ctx.arc(cx, cy, radius, amberEndAngle, endAngle);
     ctx.stroke();
 
-    for (let rpm = 0; rpm <= 100; rpm += 20) {
+    const tickStep = radius < 130 ? 25 : 20;
+    for (let rpm = 0; rpm <= 100; rpm += tickStep) {
       const a = rpmToAngle(rpm);
       ctx.strokeStyle = "rgba(234, 255, 245, 0.65)";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * (radius - 17), cy + Math.sin(a) * (radius - 17));
-      ctx.lineTo(cx + Math.cos(a) * (radius + 11), cy + Math.sin(a) * (radius + 11));
+      ctx.moveTo(cx + Math.cos(a) * (radius - 14), cy + Math.sin(a) * (radius - 14));
+      ctx.lineTo(cx + Math.cos(a) * (radius + 9), cy + Math.sin(a) * (radius + 9));
       ctx.stroke();
 
       ctx.fillStyle = "rgba(234, 255, 245, 0.78)";
-      ctx.font = "700 13px 'Segoe UI', system-ui, sans-serif";
+      ctx.font = `700 ${radius < 130 ? 11 : 13}px 'Segoe UI', system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(
         String(rpm),
-        cx + Math.cos(a) * (radius - 34),
-        cy + Math.sin(a) * (radius - 34)
+        cx + Math.cos(a) * (radius - 30),
+        cy + Math.sin(a) * (radius - 30)
       );
     }
 
@@ -783,32 +818,74 @@
     ctx.shadowColor = zoneColor;
     ctx.shadowBlur = 14;
     ctx.strokeStyle = COLORS.textMain;
-    ctx.lineWidth = 5;
+    ctx.lineWidth = radius < 130 ? 4 : 5;
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(needleAngle) * 18, cy - Math.sin(needleAngle) * 18);
-    ctx.lineTo(cx + Math.cos(needleAngle) * (radius - 26), cy + Math.sin(needleAngle) * (radius - 26));
+    ctx.moveTo(cx - Math.cos(needleAngle) * 16, cy - Math.sin(needleAngle) * 16);
+    ctx.lineTo(cx + Math.cos(needleAngle) * (radius - 24), cy + Math.sin(needleAngle) * (radius - 24));
     ctx.stroke();
 
     ctx.fillStyle = zoneColor;
     ctx.beginPath();
-    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 10, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "#03150e";
     ctx.beginPath();
-    ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 4, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.shadowBlur = 0;
     ctx.textAlign = "center";
     ctx.fillStyle = COLORS.textMain;
-    ctx.font = "800 44px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText(`${Math.round(gameState.displayRpm)}`, cx, cy + 72);
+    ctx.font = `800 ${radius < 130 ? 32 : 44}px 'Segoe UI', system-ui, sans-serif`;
+    ctx.fillText(`${Math.round(rpmValue)}`, cx, cy + (radius < 130 ? 54 : 72));
 
     ctx.fillStyle = zoneColor;
-    ctx.font = "800 13px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("RPM", cx, cy + 100);
+    ctx.font = "800 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(gameState.coolingPaused ? "PAUSED" : "RPM", cx, cy + (radius < 130 ? 74 : 100));
 
     ctx.restore();
+  }
+
+  function drawFlywheelGauge() {
+    const lvl = getCurrentLevel();
+    const cy = HEIGHT * 0.44;
+
+    ctx.save();
+    for (const p of gameState.coolPulses) {
+      ctx.strokeStyle = `rgba(111, 247, 190, ${Math.max(0, p.alpha)})`;
+      ctx.lineWidth = 4;
+      ctx.shadowColor = COLORS.zoneGreen;
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.arc(WIDTH * 0.5, cy, p.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (lvl.flywheels === 2) {
+      // Coupling beam between the 2 flywheels
+      ctx.save();
+      ctx.strokeStyle = gameState.coolingPaused ? "rgba(255, 190, 59, 0.55)" : "rgba(41, 242, 154, 0.48)";
+      ctx.lineWidth = 8;
+      ctx.shadowColor = gameState.coolingPaused ? COLORS.zoneAmber : COLORS.zoneGreen;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.moveTo(WIDTH * 0.34 + 115, cy);
+      ctx.lineTo(WIDTH * 0.66 - 115, cy);
+      ctx.stroke();
+      ctx.restore();
+
+      drawSingleFlywheel(WIDTH * 0.34, cy, 114, gameState.displayRpm, gameState.flywheelAngle);
+      drawSingleFlywheel(
+        WIDTH * 0.66,
+        cy,
+        114,
+        Math.min(100, gameState.displayRpm * 0.96 + 2),
+        -gameState.flywheelAngle
+      );
+    } else {
+      drawSingleFlywheel(WIDTH * 0.5, cy, 148, gameState.displayRpm, gameState.flywheelAngle);
+    }
   }
 
   function drawPredatorEyes() {
@@ -952,7 +1029,8 @@
   }
 
   // Event wiring
-  document.getElementById("btnPlay").addEventListener("click", startGame);
+  document.getElementById("btnPlay").addEventListener("click", () => startLevel(1));
+  document.getElementById("btnNextLevel").addEventListener("click", () => startLevel(gameState.level + 1));
   document.getElementById("btnWinRestart").addEventListener("click", startGame);
   document.getElementById("btnLoseRestart").addEventListener("click", startGame);
   document.getElementById("btnRestartHud").addEventListener("click", startGame);

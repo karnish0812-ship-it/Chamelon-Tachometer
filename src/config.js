@@ -84,11 +84,31 @@
         name: "Canopy Start",
         duration: 40, // 40s guided starter
         flywheels: 1,
+        noiseCap: 100,
         rpmDrift: 8.5, // Gentle RPM drift
         sentryCalm: true,
         eyeScanPenalty: false, // Disabled in Level 1; show friendly Wait on Glow pulse
+        noiseBlockInterval: 0,
+        noiseBlockDuration: 0,
+        noiseBlockThreshold: 100,
         hintDuration: 3.0,
         hintText: "Click / 1-4 Cool · Watch Glow · Keep Noise Low",
+        hazards: [],
+      },
+      {
+        id: 2,
+        name: "Twin Flywheel",
+        duration: 50, // 50s Level 2
+        flywheels: 2, // 2 coupled flywheels
+        noiseCap: 85, // Tighter Noise cap
+        rpmDrift: 10.5,
+        sentryCalm: false,
+        eyeScanPenalty: true,
+        noiseBlockInterval: 12, // Noise Block pulse every 12s
+        noiseBlockDuration: 1.5, // Pauses cooling for 1.5s if Noise > 55
+        noiseBlockThreshold: 55,
+        hintDuration: 3.5,
+        hintText: "2 Coupled Flywheels · Noise Cap 85 · Watch Sentinel",
         hazards: [],
       },
     ]),

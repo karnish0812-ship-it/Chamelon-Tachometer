@@ -54,6 +54,9 @@
       <!-- Friendly Wait on Glow Pulse (Level 1) -->
       <div class="wait-pill" id="waitOnGlow" aria-live="polite">WAIT ON GLOW</div>
 
+      <!-- Amber Sentinel Listening Badge (Level 2 Noise Block interrupt) -->
+      <div class="sentinel-badge" id="sentinelBadge" aria-live="assertive">SENTINEL LISTENING</div>
+
       <!-- 3-Second Bottom Hint Strip -->
       <div class="hint-strip" id="hintStrip">Click / 1-4 Cool &middot; Watch Glow &middot; Keep Noise Low</div>
 
@@ -97,7 +100,8 @@
               <span class="pill-value" id="winTime">0.0s</span>
             </div>
           </div>
-          <button class="btn-play" id="btnWinRestart" type="button">PLAY</button>
+          <button class="btn-play" id="btnNextLevel" type="button">NEXT</button>
+          <button class="btn-secondary" id="btnWinRestart" type="button">REPLAY</button>
           <p class="hint">Press <kbd>R</kbd> for instant restart</p>
         </div>
       </section>
